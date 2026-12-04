@@ -6,7 +6,8 @@ How sdr-web is put together, and why. This is for someone about to read or chang
 
 ```
 index.html  am.html  fm.html  qpsk.html  ber.html  tests.html  404.html
-css/style.css                 one stylesheet: light/dark tokens, layout, controls, overlays
+css/style.css                 one stylesheet: design tokens (DESIGN.md), layout, controls, motion
+css/fonts.css                 the Michroma display face, embedded (SIL OFL, fonts/OFL-Michroma.txt)
 js/
   core/                       pure DSP, no DOM (except plot.js)
     rng.js       SDR.rng      seeded PRNG (xoshiro128**, mulberry32), randn, randnComplex, randomBits
@@ -31,7 +32,9 @@ js/
   audio.js       SDR.audio    Web Audio load / play
   tests.js                    the in-browser test suite
   ui/                         DOM code: one script per page + shared pieces
-    shell.js     SDR.shell    error banner, theme, shortcuts, tour, footer (loaded first on every page)
+    motion.js    SDR.motion   motion levels (Full / Reduced / Off), effects, page transitions (loaded in <head>)
+    icons.js     SDR.icons    drawn SVG icon set and morphing state icons (loaded in <head>)
+    shell.js     SDR.shell    error banner, theme, shortcuts, tour, footer (first script in <body>)
     controls.js  SDR.ui       sliders, selects, toggles, URL-hash state, runChunked
     page.js      SDR.page     the simulator-page scaffold (panel, readouts, plot cards, audio, sweeps)
     qpsk-controls.js          QPSK controls shared by the QPSK page and the BER curve editor
@@ -57,14 +60,15 @@ Files only look up their dependencies when a function runs, but the pages still 
 
 ```mermaid
 flowchart LR
-  shell[ui/shell] --> rng --> complex --> mathx --> fft --> dsp --> filters --> plot
+  head[head: ui/motion, ui/icons] --> shell[ui/shell] --> rng --> complex --> mathx --> fft --> dsp --> filters --> plot
   plot --> channel --> theory --> mapping --> sequences --> sync --> equalizer --> qpsk
   qpsk --> ber
   qpsk --> analog[analog/am, fm]
   analog --> audio --> controls[ui/controls] --> page[ui/page] --> pagejs[page script]
 ```
 
-`shell.js` comes first so its error banner catches errors from everything after it. Web Workers
+`motion.js` and `icons.js` load in `<head>` so the motion level is set before first paint and page transitions can
+hook `pagereveal`; `shell.js` is the first script in `<body>` so its error banner catches errors from everything after it. Web Workers
 (`ber-worker.js`) are an optional speed-up: they are used only over http(s), and the BER page falls back to
 the main thread on `file://`.
 
@@ -154,7 +158,7 @@ equalizer can train on the known preamble.
 
 ## Tests and CI
 
-`tests.html` runs `js/tests.js` in the browser (221 checks) and writes `PASS n/n` into `<pre id="ci-result">`.
+`tests.html` runs `js/tests.js` in the browser (234 checks) and writes `PASS n/n` into `<pre id="ci-result">`.
 `.github/workflows/tests.yml` serves the folder with `python3 -m http.server`, then `ci/run-browser-tests.mjs`
 drives the preinstalled headless Chrome over the DevTools protocol: it waits for `PASS`, then loads every page and
 fails on any uncaught exception, console error, or the `data-error` attribute the error banner sets.

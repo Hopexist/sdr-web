@@ -74,7 +74,7 @@
     ['β = 5', 'Δf = 5·W (keeps W)', preset(function (W) { return Math.min(100000, 5 * W); })]
   ].forEach(function (p) { presets.appendChild(ui.button({ label: p[0], title: p[1], onClick: p[2] }).el); });
   // Mobile flutter: broadcast FM through Rayleigh fading at fd ≈ 50 Hz (a car at ~55 km/h on 100 MHz). Listen to it.
-  presets.appendChild(ui.button({ label: 'FM mobile flutter', title: 'Broadcast FM, Rayleigh fading with 50 Hz Doppler, CNR 25 dB: press ▶ Play demodulated', onClick: function () {
+  presets.appendChild(ui.button({ label: 'FM mobile flutter', title: 'Broadcast FM, Rayleigh fading with 50 Hz Doppler, CNR 25 dB: press Play demodulated', onClick: function () {
     c.W.set(15000, true); c.dev.set(75000, true); c.loopBw.set(suggestLoop(75000, page.state()), true); c.cnr.set(25, true); c.noise.set(true, true);
     page.controls.forEach(function (k) {
       if (k.key === 'fadeOn') k.set(true, true); if (k.key === 'fadeModel') k.set('rayleigh', true); if (k.key === 'fadeHz') k.set(50, true);
@@ -235,7 +235,7 @@
     if (clipped) return 'The signal no longer fits the IF filter (offset or narrow IF bandwidth): its outer sidebands are cut, which distorts the output.' + extra;
     if (!s.noise) return 'Noise off: the output is limited only by filtering and distortion.' + extra;
     if (s.fadeOn && cps >= 1) return 'Mobile fading: the average CNR is ' + s.cnr + ' dB, but every deep fade drops it through the FM threshold, so clicks arrive in bursts (' +
-      Math.round(cps) + '/s) and the output flutters. Press ▶ Play demodulated to hear it.' + extra;
+      Math.round(cps) + '/s) and the output flutters. Press Play demodulated to hear it.' + extra;
     var deficit = theory - snr, state;
     if (!sim.tau) state = deficit < 1.5 ? 'above' : deficit < 5 ? 'near' : 'below';
     else state = cps < 2 ? 'above' : cps < 0.02 * s.W ? 'near' : 'below'; // theory excludes emphasis gain, so judge by clicks
@@ -298,4 +298,20 @@
   }
 
   page.start();
+
+  // Liquid header: an SVG turbulence + displacement ripple on the page title whose strength follows the deviation
+  // slider (1 kHz → still, 100 kHz → strongest). Ambient: runs only on screen, tab visible, Motion Full.
+  var h1 = document.querySelector('h1'), disp = document.getElementById('liquid-disp'), turb = document.getElementById('liquid-turb');
+  if (h1 && disp && turb) {
+    var strength = function () { var d = c.dev.get(); return 1.5 + 7 * Math.max(0, Math.min(1, Math.log10(d / 1000) / 2)); };
+    var on = false;
+    var ripple = SDR.motion.loop(h1, function (t) {
+      if (!on) { h1.style.filter = 'url(#liquid)'; on = true; }
+      turb.setAttribute('baseFrequency', (0.012 + 0.003 * Math.sin(t / 1100)).toFixed(4) + ' ' + (0.08 + 0.02 * Math.cos(t / 1700)).toFixed(4));
+      disp.setAttribute('scale', strength().toFixed(2));
+    });
+    var calm = function () { if (!ripple.running()) { h1.style.filter = ''; on = false; } };
+    window.addEventListener('sdr-motionchange', function () { setTimeout(calm, 50); });
+    document.addEventListener('visibilitychange', calm);
+  }
 })();

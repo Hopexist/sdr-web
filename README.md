@@ -18,10 +18,18 @@ Plain HTML, CSS and JavaScript, with no install and no libraries.
 | **FM** | Set Δf and W and watch Carson's band and the Bessel sidebands J_n(β)²; discriminator or PLL demodulator; 75 µs emphasis; push the CNR down and *hear* the threshold clicks. |
 | **QPSK** | A complete digital receiver: RRC matched filter, 4th-power CFO estimate, Gardner timing with a Farrow interpolator, decision-directed PLL, equalizers (NLMS, CMA, zero-forcing), preamble/pilot channel estimates, frame sync. Every stage can be **Real** or **Ideal**, and you see the constellation after each one. |
 | **BER** | Sweep any parameter (Eb/N0, ADC bits, loop bandwidth, Doppler…), watch points land on the theory curve with 95% confidence intervals, read off implementation loss, export CSV/JSON/PNG. Runs in a Web Worker pool when served over http. |
-| **Tests** | 221 checks run in your browser: DSP building blocks, noise scaling, noiseless loopbacks, sync loops locking, BER inside its confidence interval of theory. |
+| **Tests** | 234 checks run in your browser: DSP building blocks, noise scaling, noiseless loopbacks, sync loops locking, BER inside its confidence interval of theory. |
 
 Every run is reproducible from its seed, and "Copy link" puts the whole setup in the URL.
 Keyboard: `Space` run/play, `R` reset, `L` copy link, `T` theme, `?` for the list.
+
+**Design and motion.** A dark-first "instrument panel" look with a matching light theme (see [DESIGN.md](DESIGN.md)).
+Motion is purposeful and switchable in the footer: **Full**, **Reduced** (opacity fades only; the default when your
+system asks for reduced motion) or **Off**. Ambient effects pause off screen, in hidden tabs and while you drag a slider
+or run Live mode; readouts roll to new values but always end exact; plot data are never animated.
+
+**Privacy.** Everything runs in your browser: no server, no analytics, no cookies, and audio you load never leaves your
+device. See [PRIVACY.md](PRIVACY.md); "Clear saved data" in the footer wipes the settings and saved runs kept in local storage.
 
 | AM | FM |
 |---|---|
@@ -63,7 +71,7 @@ preset 1 11.0 → 6.3 s, preset 2 13.1 → 6.5 s, preset 4 25.3 → 8.8 s, prese
 
 ## Tests
 
-Open `tests.html`. The banner should read **PASS 221 / 221**; the plots below it are demos to check by eye.
+Open `tests.html`. The banner should read **PASS 234 / 234**; the plots below it are demos to check by eye.
 
 CI runs the same page on every push: [.github/workflows/tests.yml](.github/workflows/tests.yml) serves the site,
 drives headless Chrome over the DevTools protocol ([ci/run-browser-tests.mjs](ci/run-browser-tests.mjs), no npm),

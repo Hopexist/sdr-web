@@ -43,7 +43,7 @@
   var modeWarn = document.createElement('p');
   modeWarn.className = 'warn';
   modeWarn.setAttribute('role', 'alert');
-  modeWarn.textContent = '⚠ Over-modulation: μ > 1, the envelope crosses zero.';
+  modeWarn.textContent = 'Over-modulation: μ > 1, the envelope crosses zero.';
 
   page.group('Source', page.sourceControls({ fMin: 100, fMax: 5000, f: DEFAULTS.f }));
   page.group('Modulation', [c.type, c.mu, modeWarn]);

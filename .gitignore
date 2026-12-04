@@ -1,2 +1,18 @@
-.claude-flow/
+# Tool and editor config (may hold personal paths or tokens)
 .claude/
+.claude-flow/
+.impeccable/
+.vscode/
+.idea/
+settings.local.json
+.env
+.env.*
+*.local
+# OS junk
+Thumbs.db
+ehthumbs.db
+desktop.ini
+.DS_Store
+._*
+# Local test output
+server.log

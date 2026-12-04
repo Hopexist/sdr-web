@@ -79,17 +79,67 @@
   var presetSel = ui.select({ label: 'Preset', value: '0', options: PRESETS.map(function (p, i) { return { value: String(i), label: (i + 1) + '. ' + p.name }; }),
     title: 'Load a ready-made set of curves', onChange: function () { presetNote.textContent = PRESETS[+presetSel.get()].note; } });
   var presetNote = el('p', 'muted preset-note', PRESETS[0].note);
-  var loadBtn = ui.button({ label: 'Load preset', title: 'Replace the curves with this preset', onClick: function () { loadPreset(+presetSel.get()); } });
-  var runAll = ui.button({ label: '▶ Run all', cls: 'primary', title: 'Run every enabled curve', onClick: function () { start(curves.filter(function (c) { return c.enabled; })); } });
-  var runSel = ui.button({ label: '▶ Run selected', title: 'Run only the selected curve', onClick: function () { if (selected) start([selected]); } });
-  var pauseBtn = ui.button({ label: '⏸ Pause', title: 'Pause / resume the run', onClick: togglePause });
-  var stopBtn = ui.button({ label: '■ Stop', title: 'Stop the run (finished points are kept)', onClick: stopRun });
+  var runAll = ui.button({ label: 'Run all', icon: 'play', cls: 'primary', title: 'Run every enabled curve', onClick: function () { start(curves.filter(function (c) { return c.enabled; })); } });
+  var runSel = ui.button({ label: 'Run selected', icon: 'play', title: 'Run only the selected curve', onClick: function () { if (selected) start([selected]); } });
+  var pauseBtn = ui.button({ label: 'Pause', title: 'Pause / resume the run', onClick: togglePause });
+  var stopBtn = ui.button({ label: 'Stop', icon: 'stop', title: 'Stop the run (finished points are kept)', onClick: stopRun });
   var modeTag = el('span', 'muted mode-tag', '');
   var etaLine = el('p', 'eta num', '');
   var runRow = el('div', 'btn-row'); [runAll, runSel, pauseBtn, stopBtn].forEach(function (b) { runRow.appendChild(b.el); }); runRow.appendChild(modeTag);
   var list = el('ul', 'curve-list');
   var addBtn = ui.button({ label: '+ Add curve', title: 'Add a curve with default settings', onClick: function () { var c = curve({ name: 'Curve ' + (curves.length + 1) }); curves.push(c); select(c); renderList(); } });
-  berPanel.appendChild(ui.group('Sweep', [presetSel, presetNote, loadBtn.el, runRow, etaLine]));
+  // Record wall: the presets as square sleeves with a thumbnail of their theory curves; a click loads one.
+  presetSel.el.hidden = true;
+  var wall = el('div', 'record-wall'); wall.setAttribute('role', 'group'); wall.setAttribute('aria-label', 'Presets');
+  var records = PRESETS.map(function (pr, i) {
+    var b = el('button', 'record'); b.type = 'button'; b.title = pr.name + ': ' + pr.note;
+    b.setAttribute('aria-label', 'Load preset ' + (i + 1) + ': ' + pr.name); b.setAttribute('aria-pressed', 'false');
+    var cv = el('canvas'); cv.setAttribute('aria-hidden', 'true'); b.appendChild(cv);
+    b.appendChild(el('span', 'no', String(i + 1).padStart(2, '0'))); b.appendChild(el('span', '', pr.name));
+    b.addEventListener('click', function () { loadPreset(i); });
+    b.addEventListener('pointermove', function (e) {
+      if (!SDR.motion.allows('move')) return;
+      var r = b.getBoundingClientRect(), x = (e.clientX - r.left) / r.width - 0.5, y = (e.clientY - r.top) / r.height - 0.5;
+      b.style.transform = 'rotateX(' + (-y * 14).toFixed(1) + 'deg) rotateY(' + (x * 14).toFixed(1) + 'deg) translateZ(4px)';
+    });
+    b.addEventListener('pointerleave', function () { b.style.transform = ''; });
+    b.addEventListener('focus', function () { presetNote.textContent = pr.note; });
+    wall.appendChild(b);
+    return { b: b, cv: cv, pr: pr };
+  });
+  function drawRecords() {
+    var cs = getComputedStyle(document.documentElement), grid = cs.getPropertyValue('--plot-grid').trim();
+    records.forEach(function (rec) {
+      var cv = rec.cv, dpr = window.devicePixelRatio || 1, W = cv.clientWidth || 90, H = cv.clientHeight || 90;
+      cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+      var g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+      g.strokeStyle = grid; g.lineWidth = 1;
+      for (var k = 1; k < 4; k++) { g.beginPath(); g.moveTo(0, k * H / 4); g.lineTo(W, k * H / 4); g.stroke(); g.beginPath(); g.moveTo(k * W / 4, 0); g.lineTo(k * W / 4, H); g.stroke(); }
+      var cs2 = rec.pr.curves(), drewAny = false;
+      cs2.forEach(function (c, ci) {
+        var th = theoryOf(c);
+        if (!th || th.pts.length < 2) return;
+        var x0 = th.pts[0].value, x1 = th.pts[th.pts.length - 1].value;
+        g.strokeStyle = PAL[ci % PAL.length]; g.lineWidth = 1.6; g.beginPath();
+        th.pts.forEach(function (p, j) {
+          var px = 6 + (W - 12) * (p.value - x0) / (x1 - x0 || 1), py = 6 + (H * 0.62) * Math.min(1, -Math.log10(Math.max(p.ber, 1e-7)) / 7);
+          if (j) g.lineTo(px, py); else g.moveTo(px, py);
+        });
+        g.stroke(); drewAny = true;
+      });
+      if (!drewAny) {   // sweeps without a closed form (ADC bits, loop bandwidth…): a stepped staircase motif
+        g.strokeStyle = PAL[1]; g.lineWidth = 1.6; g.beginPath();
+        var prevY = 8;
+        g.moveTo(6, prevY);
+        for (var s2 = 1; s2 <= 6; s2++) { var xx = 6 + s2 * (W - 12) / 6, yy = 8 + (H * 0.6) * (1 - Math.exp(-s2 / 2)); g.lineTo(xx, prevY); g.lineTo(xx, yy); prevY = yy; }
+        g.stroke();
+      }
+    });
+  }
+  function markRecord(i) { records.forEach(function (r, k) { r.b.setAttribute('aria-pressed', String(k === i)); }); }
+  berPanel.appendChild(ui.group('Sweep', [presetSel, wall, presetNote, runRow, etaLine]));
+  setTimeout(drawRecords, 0);
+  window.addEventListener('sdr-themechange', drawRecords);
   berPanel.appendChild(ui.group('Curves', [list, addBtn.el]));
   var editor = el('div');
   berPanel.appendChild(editor);
@@ -110,7 +160,7 @@
         ['▼', 'Move down', function () { if (i < curves.length - 1) { curves.splice(i + 1, 0, curves.splice(i, 1)[0]); renderList(); redraw(); } }],
         ['⧉', 'Duplicate', function () { var d = curve(B.clone(Object.assign({}, c, { bar: null }))); d.id = nextId++; d.name = c.name + ' (copy)'; d.results = []; curves.splice(i + 1, 0, d); select(d); renderList(); }],
         ['✕', 'Delete', function () { curves.splice(i, 1); if (selected === c) selected = curves[0] || null; renderList(); renderEditor(); redraw(); }]
-      ].forEach(function (b) { var x = el('button', 'icon-btn', b[0]); x.type = 'button'; x.title = b[1]; x.setAttribute('aria-label', b[1] + ' ' + c.name); x.addEventListener('click', b[2]); li.appendChild(x); });
+      ].forEach(function (b) { var x = el('button', 'icon-btn'); x.appendChild(SDR.icons.svg({ '▲': 'up', '▼': 'down', '⧉': 'copy', '✕': 'close' }[b[0]])); x.type = 'button'; x.title = b[1]; x.setAttribute('aria-label', b[1] + ' ' + c.name); x.addEventListener('click', b[2]); li.appendChild(x); });
       list.appendChild(li);
     });
   }
@@ -307,7 +357,7 @@
     renderList(); redraw();
     var p = getPool();
     running = { list: list, paused: false, t0: performance.now(), bits: 0 };
-    pauseBtn.el.textContent = '⏸ Pause';
+    pauseBtn.el.textContent = 'Pause';
     if (p) runWorkers(list, p); else runMain(list);
   }
 
@@ -320,7 +370,9 @@
   function finishRun(msg) {
     var el2 = (performance.now() - running.t0) / 1000;
     running = null; updateEta();
-    status.set(msg + ' in ' + fmtS(el2), 'ok');
+    var failed = /^Failed/.test(msg);
+    status.set(msg + ' in ' + fmtS(el2), failed ? 'err' : 'ok');
+    if (failed) SDR.motion.shake(status.el); else if (/finished/.test(msg)) SDR.motion.burst(runAll.el);
     etaLine.textContent = 'Last run: ' + fmtS(el2);
     redraw();
   }
@@ -364,7 +416,7 @@
             p.cancelQueued(function (job) { var t = String(job.tag).split(':'); if (+t[0] === c.id && +t[1] > i) { outstanding--; return true; } return false; });
           }
           done();
-        }, function (e) { status.set('Worker error: ' + e.message, 'err'); done(); });
+        }, function (e) { status.set('Worker error: ' + e.message, 'err'); SDR.motion.shake(status.el); done(); });
       });
     });
     function done() {
@@ -379,7 +431,7 @@
     if (!running) return;
     running.paused = !running.paused;
     if (pool && running.workers) { if (running.paused) pool.pause(); else pool.resume(); }
-    pauseBtn.el.textContent = running.paused ? '▶ Resume' : '⏸ Pause';
+    pauseBtn.el.textContent = running.paused ? 'Resume' : 'Pause';
     status.set(running.paused ? 'Paused' : 'Running…');
   }
   function stopRun() {
@@ -407,7 +459,7 @@
     selected = curves[0] || null;
     renderList(); renderEditor(); redraw();
   }
-  function loadPreset(i) { loadCurves(PRESETS[i].curves()); presetSel.set(String(i), true); presetNote.textContent = PRESETS[i].note; writeHash(); status.set('Loaded preset: ' + PRESETS[i].name, 'ok'); }
+  function loadPreset(i) { loadCurves(PRESETS[i].curves()); presetSel.set(String(i), true); markRecord(i); presetNote.textContent = PRESETS[i].note; writeHash(); status.set('Loaded preset: ' + PRESETS[i].name, 'ok'); }
   function loadRun(run) { if (run) { loadCurves(run.curves); status.set('Loaded run', 'ok'); } }
   function writeHash() { try { history.replaceState(null, '', '#sweep=' + encodeURIComponent(JSON.stringify(serialCurves(false)))); } catch (e) { /* ignore */ } }
   function copyLink() { writeHash(); ui.copyText(location.href).then(function () { status.set('Link to this sweep definition copied (results are not included)', 'ok'); }, function () { status.set('Copy failed: the link is in the address bar', 'err'); }); }
@@ -430,7 +482,7 @@
   var aEnv = ui.toggle({ label: 'AM envelope (DSB-LC, μ = 0.8)', checked: true }), aCoh = ui.toggle({ label: 'AM coherent (DSB-LC, μ = 0.8)', checked: true });
   var aBetas = ui.text({ label: 'FM β values', value: '1, 2, 5', title: 'Tone FM, W = 3 kHz, discriminator' });
   var aGam = ui.text({ label: 'γ values (dB)', value: '0:2:40' });
-  var aRun = ui.button({ label: '▶ Run analog sweep', cls: 'primary', onClick: runAnalog }), aStop = ui.button({ label: '■ Stop', onClick: function () { if (anaAc) anaAc.abort(); } });
+  var aRun = ui.button({ label: 'Run analog sweep', icon: 'play', cls: 'primary', onClick: runAnalog }), aStop = ui.button({ label: 'Stop', icon: 'stop', onClick: function () { if (anaAc) anaAc.abort(); } });
   var aRow = el('div', 'btn-row'); aRow.appendChild(aRun.el); aRow.appendChild(aStop.el);
   anaPanel.appendChild(ui.group('Analog output SNR', [el('p', 'muted', 'Reuses the AM and FM DSP. Each point is one simulated burst; theory lines are dashed.'), aEnv, aCoh, aBetas, aGam, aRow]));
   [['Export CSV', function () { download('curve,gamma_db,snr_db,theory_db\n' + anaRes.map(function (r) { return [r.curve, r.x, r.y.toFixed(3), r.th.toFixed(3)].join(','); }).join('\n') + '\n', 'analog-snr.csv', 'text/csv'); }],
@@ -473,7 +525,7 @@
     if (h.indexOf('#sweep=') === 0) { loadCurves(JSON.parse(decodeURIComponent(h.slice(7)))); status.set('Loaded the shared sweep definition', 'ok'); }
     else if (h.indexOf('#import=') === 0) {
       loadCurves([curve({ name: 'From QPSK page', state: Object.assign(st(), JSON.parse(decodeURIComponent(h.slice(8)))), values: '0:1:12' })]);
-      status.set('Imported the QPSK page setup as a new curve: press ▶ Run all', 'ok');
+      status.set('Imported the QPSK page setup as a new curve: press Run all', 'ok');
       writeHash();
     } else loadPreset(0);
   } catch (e) { loadPreset(0); status.set('Could not read the link: ' + e.message, 'err'); }
@@ -487,4 +539,5 @@
       { sel: '#plots .card.plot', text: 'Simulation markers carry 95% error bars; solid lines are theory; the dB labels mark the required Eb/N0.' },
       { sel: '.tabs', text: 'The Analog SNR tab overlays AM and FM output SNR on one axis.' }]);
   }
+  window.addEventListener('sdr-dataclear', function () { renderLib(); });
 })();

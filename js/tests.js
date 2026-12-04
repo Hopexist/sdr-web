@@ -717,6 +717,48 @@
   });
 
   // ---------------- render results ----------------
+  // ---------------- motion system (js/ui/motion.js) ----------------
+  group('SDR.motion', function () {
+    var MO = SDR.motion, KEY = 'sdr-web.motion', prev = MO.get(), raw = null;
+    try { raw = localStorage.getItem(KEY); } catch (e) { raw = null; }
+    var frames = [{ opacity: 0, transform: 'translateY(8px)', filter: 'blur(2px)' }, { opacity: 1, transform: 'none', filter: 'none' }];
+    var probe = document.createElement('div');
+    document.body.appendChild(probe);
+
+    MO.set('off');
+    check('motion Off: nothing allowed (fade, move, ambient)', !MO.allows('fade') && !MO.allows('move') && !MO.allows('ambient'));
+    check('motion Off: keyframes filtered to none, animate() returns null', MO.keyframes(frames).length === 0 && MO.animate(probe, frames) === null);
+    check('motion Off: <html data-motion="off">', document.documentElement.getAttribute('data-motion') === 'off');
+    probe.textContent = '1.00 dB'; MO.roll(probe, '2.50 dB');
+    check('motion Off: readout set to the exact value at once', probe.textContent === '2.50 dB', probe.textContent);
+
+    MO.set('reduced');
+    var red = MO.keyframes(frames);
+    check('motion Reduced: fades allowed, movement and ambient loops not', MO.allows('fade') && !MO.allows('move') && !MO.allows('ambient'));
+    check('motion Reduced: keyframes keep opacity only', red.length === 2 && red.every(function (f) { return Object.keys(f).join() === 'opacity'; }), JSON.stringify(red));
+    check('motion Reduced: a transform-only animation is dropped', MO.keyframes([{ transform: 'scale(0.9)' }, { transform: 'none' }]).length === 0);
+    var stored = null; try { stored = localStorage.getItem(KEY); } catch (e) { stored = 'n/a'; }
+    check('motion setting persists in localStorage', stored === 'reduced' || stored === 'n/a', String(stored));
+    var threw = false; try { MO.set('sometimes'); } catch (e) { threw = true; }
+    check('motion: an unknown level is rejected', threw && MO.get() === 'reduced');
+
+    MO.set('full');
+    check('motion Full: keyframes unchanged', MO.keyframes(frames) === frames && MO.allows('ambient'));
+    var p1 = document.createElement('span'), p2 = document.createElement('span'), p3 = document.createElement('span');
+    probe.appendChild(p1); probe.appendChild(p2); probe.appendChild(p3);
+    p1.textContent = '12.3 dB'; MO.roll(p1, '35.9 dB');
+    p2.textContent = '1.20e-5'; MO.roll(p2, '3.87e-6');
+    MO.countUp(p3, 0.1, { decimals: 2 });
+    return new Promise(function (res) { setTimeout(res, 900); }).then(function () {
+      check('count-up: readout ends at the exact value (35.9 dB)', p1.textContent === '35.9 dB', p1.textContent);
+      check('count-up: exponent readout ends exact (3.87e-6)', p2.textContent === '3.87e-6', p2.textContent);
+      check('count-up: stat ends exact (0.10)', p3.textContent === '0.10', p3.textContent);
+    }).then(function () {
+      probe.remove(); MO.set(prev);
+      try { if (raw === null) localStorage.removeItem(KEY); } catch (e) { /* storage blocked */ }
+    });
+  });
+
   Promise.all(pending).then(render);
   function render() {
   var nPass = results.filter(function (r) { return r.pass; }).length;
@@ -729,6 +771,7 @@
     { sel: 'table.results', text: 'One row per check: the measured value, what it was compared with, and the tolerance.' },
     { sel: '#demo-sine', text: 'The plot-library demos below are for checking by eye.' }]);
   summary.className = nPass === results.length ? 'pass' : 'fail';
+  if (nPass === results.length && SDR.motion) SDR.motion.burst(summary);
   var tbody = document.getElementById('results');
   results.forEach(function (r) {
     var tr = document.createElement('tr');

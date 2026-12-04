@@ -4,25 +4,78 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>sdr-web</title>
+<meta name="description" content="A software-defined radio simulator that runs in your browser: AM, FM, a full QPSK link and BER curves checked against theory.">
+<link rel="stylesheet" href="css/fonts.css">
 <link rel="stylesheet" href="css/style.css">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%232f6fe0'/%3E%3Cpath d='M16 15v12M9.5 8a9 9 0 0 0 0 13M22.5 8a9 9 0 0 1 0 13M12.5 11a4.5 4.5 0 0 0 0 7M19.5 11a4.5 4.5 0 0 1 0 7' stroke='white' stroke-width='2.2' fill='none' stroke-linecap='round'/%3E%3Ccircle cx='16' cy='14.5' r='2.2' fill='white'/%3E%3C/svg%3E">
+<meta name="color-scheme" content="dark light">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230d1215'/%3E%3Cpath d='M16 15v12M9.5 8a9 9 0 0 0 0 13M22.5 8a9 9 0 0 1 0 13M12.5 11a4.5 4.5 0 0 0 0 7M19.5 11a4.5 4.5 0 0 1 0 7' stroke='%2338c6dc' stroke-width='2.2' fill='none' stroke-linecap='round'/%3E%3Ccircle cx='16' cy='14.5' r='2.2' fill='%2338c6dc'/%3E%3C/svg%3E">
+<script src="js/ui/motion.js"></script>
+<script src="js/ui/icons.js"></script>
 </head>
 <body>
 <header><nav><a class="brand" href="index.html" aria-current="page">sdr-web</a><a href="am.html">AM</a><a href="fm.html">FM</a><a href="qpsk.html">QPSK</a><a href="ber.html">BER</a><a href="tests.html">Tests</a></nav></header>
 <main>
-<h1>sdr-web: a software-defined radio in your browser</h1>
-<p>Every block of a radio link, simulated in plain JavaScript with no install, no server and no libraries.
-Modulate a message, push it through a channel with noise, fading, multipath and hardware impairments, then watch a
-receiver recover it stage by stage: matched filtering, frequency, timing and carrier recovery, equalization and
-decisions. Every number can be checked against theory, and every run is reproducible from its seed.</p>
-<div class="landing-grid">
-  <a class="landing-card" href="am.html"><canvas id="th-am" aria-hidden="true"></canvas><h2>AM</h2><p>Envelope vs coherent detection, over-modulation and the threshold effect.</p></a>
-  <a class="landing-card" href="fm.html"><canvas id="th-fm" aria-hidden="true"></canvas><h2>FM</h2><p>Bessel sidebands, Carson's rule, clicks, emphasis, and hearing a fading channel.</p></a>
-  <a class="landing-card" href="qpsk.html"><canvas id="th-qpsk" aria-hidden="true"></canvas><h2>QPSK</h2><p>A full digital link: RRC, CFO, Gardner timing, PLL, equalizers, fading and the receiver at every stage.</p></a>
-  <a class="landing-card" href="ber.html"><canvas id="th-ber" aria-hidden="true"></canvas><h2>BER</h2><p>Monte Carlo sweeps with confidence intervals against theory, implementation loss, and analog SNR curves.</p></a>
+<section class="hero" id="hero" aria-labelledby="title">
+  <div class="hero-layer hero-grid" data-depth="0.12" aria-hidden="true"><canvas></canvas></div>
+  <div class="hero-layer hero-noise" data-depth="0.25" aria-hidden="true"><canvas></canvas></div>
+  <div class="hero-layer hero-morph" data-depth="0.45" aria-hidden="true"><canvas></canvas></div>
+  <div class="hero-text" data-depth="0.04">
+    <h1 id="title"><span class="dm-text">sdr-web: a software-defined radio in your browser</span></h1>
+    <p class="tagline" id="tagline">AM · FM · QPSK · in your browser</p>
+    <p class="sub" id="sub">Modulate a message, push it through noise, fading and hardware impairments, then watch a receiver
+      recover it stage by stage. Every number is checked against theory and reproducible from its seed.</p>
+    <div class="hero-actions">
+      <a class="btn primary" href="qpsk.html">Open the QPSK link</a>
+      <a class="btn" href="tests.html">Run the self-tests</a>
+    </div>
+  </div>
+</section>
+
+<div class="collage" id="collage">
+  <a class="flip" href="am.html">
+    <div class="flip-inner">
+      <div class="flip-face flip-front"><canvas id="th-am" aria-hidden="true"></canvas><h2>AM <span data-icon="am"></span></h2><p>Envelope vs coherent detection.</p></div>
+      <div class="flip-face flip-back sheen"><p>Amplitude modulation at complex baseband: over-modulation, the cos&nbsp;Δφ loss of a coherent detector, and the envelope detector's threshold.</p>
+        <p class="result">Envelope detection breaks away from coherent below <b>≈10 dB</b> CNR.</p><span class="go">Open AM <span data-icon="arrow"></span></span></div>
+    </div>
+  </a>
+  <a class="flip" href="fm.html">
+    <div class="flip-inner">
+      <div class="flip-face flip-front"><canvas id="th-fm" aria-hidden="true"></canvas><h2>FM <span data-icon="fm"></span></h2><p>Bessel sidebands, Carson's rule, clicks.</p></div>
+      <div class="flip-face flip-back sheen"><p>Peak deviation, Carson bandwidth and the Bessel line spectrum; discriminator or PLL demodulator; hear the threshold clicks.</p>
+        <p class="result">Above threshold: <b>40.8 dB</b> measured vs 40.6 dB theory.</p><span class="go">Open FM <span data-icon="arrow"></span></span></div>
+    </div>
+  </a>
+  <a class="flip" href="qpsk.html">
+    <div class="flip-inner">
+      <div class="flip-face flip-front"><canvas id="th-qpsk" aria-hidden="true"></canvas><h2>QPSK <span data-icon="qpsk"></span></h2><p>A full digital receiver, stage by stage.</p></div>
+      <div class="flip-face flip-back sheen"><p>RRC matched filter, 4th-power CFO estimate, Gardner timing with a Farrow interpolator, a decision-directed PLL, equalizers and frame sync, each Real or Ideal.</p>
+        <p class="result">Full real sync chain: <b>0.10 dB</b> implementation loss at BER 1e-3.</p><span class="go">Open QPSK <span data-icon="arrow"></span></span></div>
+    </div>
+  </a>
+  <a class="flip" href="ber.html">
+    <div class="flip-inner">
+      <div class="flip-face flip-front"><canvas id="th-ber" aria-hidden="true"></canvas><h2>BER <span data-icon="ber"></span></h2><p>Monte Carlo sweeps against theory.</p></div>
+      <div class="flip-face flip-back sheen"><p>Sweep any parameter, watch points land on the theory curve with 95% confidence intervals, and read off implementation loss.</p>
+        <p class="result">Rayleigh diversity slope <b>0.98</b> (theory 1).</p><span class="go">Open BER <span data-icon="arrow"></span></span></div>
+    </div>
+  </a>
+  <a class="flip" href="tests.html">
+    <div class="flip-inner">
+      <div class="flip-face flip-front"><div class="test-led" aria-hidden="true"><span class="big" data-tests-total>234</span><span class="lbl">checks · PASS</span></div><h2>Tests <span data-icon="tests"></span></h2><p>Every check runs in your browser.</p></div>
+      <div class="flip-face flip-back sheen"><p>DSP blocks, noise scaling, noiseless loopbacks, loops locking, BER inside its interval of theory, and the motion system.</p>
+        <p class="result"><b data-tests-total>234</b> checks, also run in CI.</p><span class="go">Run tests <span data-icon="arrow"></span></span></div>
+    </div>
+  </a>
 </div>
-<p><a href="tests.html">Self-tests</a> (runs every DSP check in your browser) ·
-  <a href="https://github.com/Hopexist/sdr-web">Source on GitHub</a></p>
+
+<div class="stats-head"><h2 id="verified">Verified against theory</h2><a href="tests.html">How it's checked</a></div>
+<div class="stats" aria-labelledby="verified">
+  <div class="stat"><span class="v"><span data-count="0.10" data-dec="2">0.10</span><small>dB</small></span><span class="k">implementation loss of the full real sync chain at BER 1e-3</span></div>
+  <div class="stat"><span class="v"><span data-count="0.98" data-dec="2">0.98</span></span><span class="k">Rayleigh diversity slope, decades per decade (theory 1)</span></div>
+  <div class="stat"><span class="v"><span data-count="40.8" data-dec="1">40.8</span><small>dB</small></span><span class="k">FM output SNR above threshold (theory 40.6 dB)</span></div>
+  <div class="stat"><span class="v"><span data-count="234" data-dec="0" data-tests-total>234</span></span><span class="k">self-test checks passing, in your browser and in CI</span></div>
+</div>
 </main>
 <script src="js/ui/shell.js"></script>
 <script src="js/core/rng.js"></script>

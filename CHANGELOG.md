@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.1.0 — Design and motion
+
+- New "instrument panel" design: dark-first with a matching light theme, one accent (scope cyan) plus lock / warning /
+  error colors that pass WCAG AA in both themes, Michroma display type (self-hosted), system sans and mono, a 4/8 px
+  grid, and a drawn SVG icon set replacing emoji glyphs. See DESIGN.md.
+- `SDR.motion`: Full / Reduced / Off (footer switch, remembered; Reduced by default when the system asks), easing and
+  duration tokens, ambient loops that pause offscreen, in hidden tabs and while dragging or in Live mode.
+- Landing page rebuilt: LED dot-matrix title, kinetic tagline, typewriter subtitle, a hero with a warped spectrum grid,
+  thermal-noise particles and particles morphing AM → FM → QPSK → BER, parallax, a flip-card collage, and a count-up
+  "Verified against theory" strip.
+- Page transitions (View Transitions API with a fade fallback): zoom, circular mask, rift (BER), liquid (FM) and a QPSK
+  diamond.
+- Tool pages: zooming tour, explainers as page-turning books (arrows, swipe, Expand all, print), one-time draw-on of
+  theory curves and band markers, phosphor trails in QPSK Live mode, morphing icons, rolling readouts that end exact,
+  scrambled text decoding in QPSK text mode, glitch and shake on lock loss or failed sweeps, a burst when a BER sweep
+  finishes or every test passes, a liquid FM title tied to the deviation slider, and BER presets as a record wall.
+- 404 page: "404 · NO CARRIER" on an LED dot-matrix display.
+- Privacy: PRIVACY.md, a privacy note and "Clear saved data" in the footer; `.gitignore` for tool and OS files.
+- Tests: 234 (new checks for the motion levels, persistence and exact count-up values).
+
 ## 1.0.0 — Phase 6: polish, docs, CI, deploy
 
 - Global error banner, keyboard shortcuts with a `?` overlay, a first-visit tour on each page, footer, favicon, 404 page.

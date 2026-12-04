@@ -168,6 +168,11 @@
     var L = null;             // last layout, used by interaction
     var drawn = [];           // per visible series: drawn indices (for scatter hover)
     var legendBoxes = [];
+    // Motion (optional, via SDR.motion): a one-time draw-on of theory curves and band/marker outlines the first time
+    // they appear, and phosphor-style trails for series with trail: true (Live constellations). Data are never animated.
+    var MO = function () { return window.SDR && SDR.motion; };
+    var revealStart = 0, revealDone = false, newData = false, trailC = null, trailKey = '';
+    function revealable(s) { return s.reveal === true || ((s.type === 'line' || !s.type) && s.reveal !== false && (!!s.dash || /theory|carson|ideal/i.test(s.label || ''))); }
 
     if (!canvas.style.width) canvas.style.width = '100%';
     if (!canvas.style.height) canvas.style.height = (opts.height || 300) + 'px';
@@ -184,21 +189,24 @@
     tip.hidden = true;
     var tb = el('div', 'sdr-plot-tb');
     function tbButton(label, title, fn) {
-      var b = el('button', '', label);
+      var b = el('button', '', typeof label === 'string' ? label : undefined);
+      if (typeof label !== 'string') b.appendChild(label);
       b.type = 'button'; b.title = title; b.setAttribute('aria-label', title);
       b.addEventListener('click', fn);
       tb.appendChild(b);
     }
-    tbButton('⟲', 'Reset view (double-click)', function () { api.resetView(); });
+    var IC = window.SDR && SDR.icons;
+    tbButton(IC ? IC.svg('reset') : '⟲', 'Reset view (double-click)', function () { api.resetView(); });
     tbButton('PNG', 'Save as PNG', function () { api.downloadPNG(); });
     tbButton('CSV', 'Export visible series as CSV', function () { api.downloadCSV(); });
     // Touch: by default vertical swipes scroll the page (touch-action: pan-y); the lock captures all gestures.
     var locked = false;
     if (navigator.maxTouchPoints > 0 || 'ontouchstart' in window) {
-      tbButton('🔓', 'Lock: capture all touch gestures on this plot (pan in both directions)', function () {
+      var lockIcon = IC ? IC.morph('lock', false) : null;
+      tbButton(lockIcon || 'Lock', 'Lock: capture all touch gestures on this plot (pan in both directions)', function () {
         locked = !locked;
         canvas.classList.toggle('touch-locked', locked);
-        this.textContent = locked ? '🔒' : '🔓';
+        if (lockIcon) lockIcon.set(locked);
         this.setAttribute('aria-pressed', String(locked));
       });
     }
@@ -263,6 +271,11 @@
 
       var vis = visibleSeries();
       var v = view || homeView(vis);
+      var rv = 1, rvFade = false;
+      if (revealStart) {
+        var rp = (performance.now() - revealStart) / 650;
+        if (rp >= 1) revealStart = 0; else { rv = 1 - Math.pow(1 - rp, 3); rvFade = !MO().allows('move'); }
+      }
       var x0 = TX(v.x0), x1 = TX(v.x1), ty0 = T(v.y0), ty1 = T(v.y1);
       if (opts.equalAspect && !logY) {
         var u = Math.max((x1 - x0) / pW, (ty1 - ty0) / pH), cx = (x0 + x1) / 2, cy = (ty0 + ty1) / 2;
@@ -318,7 +331,9 @@
         if (a.type !== 'band') return;
         ctx.fillStyle = a.color || th.band;
         var bx0 = sx(a.x0), bx1 = sx(a.x1);
-        ctx.fillRect(bx0, pt, bx1 - bx0, pH);
+        if (rvFade) ctx.globalAlpha = rv;
+        ctx.fillRect(bx0, rvFade ? pt : pt + pH * (1 - rv), bx1 - bx0, rvFade ? pH : pH * rv);
+        ctx.globalAlpha = 1;
       });
       ctx.restore();
 
@@ -357,12 +372,34 @@
       ctx.save();
       ctx.beginPath(); ctx.rect(pl, pt, pW, pH); ctx.clip();
       drawn = [];
+      var trails = vis.filter(function (s) { return s.trail; });
+      if (trails.length && MO() && MO().allows('move')) {
+        var tk = [canvas.width, canvas.height, x0, x1, ty0, ty1, th.bg].join('|');
+        if (!trailC) trailC = document.createElement('canvas');
+        if (tk !== trailKey) { trailC.width = canvas.width; trailC.height = canvas.height; trailKey = tk; }
+        var tc = trailC.getContext('2d');
+        if (newData) {   // fade the old frames, then add this one
+          tc.setTransform(1, 0, 0, 1, 0, 0);
+          tc.globalCompositeOperation = 'destination-out'; tc.fillStyle = 'rgba(0,0,0,0.42)'; tc.fillRect(0, 0, trailC.width, trailC.height);
+          tc.globalCompositeOperation = 'source-over'; tc.setTransform(dpr, 0, 0, dpr, 0, 0);
+          trails.forEach(function (s) {
+            tc.fillStyle = colorOf(s); tc.globalAlpha = 0.5; tc.beginPath();
+            for (var q = 0; q < s.x.length; q++) { var qx = sx(s.x[q]), qy = sy(s.y[q]); tc.moveTo(qx + 1.5, qy); tc.arc(qx, qy, 1.5, 0, 2 * Math.PI); }
+            tc.fill(); tc.globalAlpha = 1;
+          });
+        }
+        ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(trailC, 0, 0); ctx.restore();
+        vis = vis.filter(function (s) { return !s.trail; });
+      } else if (trailC) { trailC = null; trailKey = ''; }
+      newData = false;
       function ok(yv) { return isFinite(yv) && (!logY || yv > 0); }
       vis.forEach(function (s) {
         var color = colorOf(s), idx = drawIndices(s, dx0, dx1);
         drawn.push({ s: s, idx: idx });
         ctx.strokeStyle = color; ctx.fillStyle = color;
         if (s.type === 'line' || !s.type) {
+          var rvs = rv < 1 && revealable(s);
+          if (rvs) { ctx.save(); if (rvFade) ctx.globalAlpha = rv; else { ctx.beginPath(); ctx.rect(pl, pt, pW * rv, pH); ctx.clip(); } }
           ctx.lineWidth = s.lineWidth || 1.5; ctx.lineJoin = 'round';
           if (s.dash) ctx.setLineDash(s.dash);
           if (s.alpha) ctx.globalAlpha = s.alpha;
@@ -377,6 +414,7 @@
           ctx.stroke();
           ctx.setLineDash([]);
           ctx.globalAlpha = 1;
+          if (rvs) ctx.restore();
           return;
         }
         var r = s.radius || 2.5;
@@ -415,7 +453,8 @@
         } else if (a.type === 'vline') {
           var px = Math.round(sx(a.x)) + 0.5;
           ctx.strokeStyle = a.color || th.axis; ctx.setLineDash([4, 3]); ctx.lineWidth = 1;
-          ctx.beginPath(); ctx.moveTo(px, pt); ctx.lineTo(px, pt + pH); ctx.stroke(); ctx.setLineDash([]);
+          if (rvFade) ctx.globalAlpha = rv;
+          ctx.beginPath(); ctx.moveTo(px, pt + pH); ctx.lineTo(px, rvFade ? pt : pt + pH * (1 - rv)); ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha = 1;
           if (a.label) { ctx.fillStyle = th.fg; ctx.textAlign = 'left'; ctx.textBaseline = 'top'; ctx.fillText(a.label, px + 4, pt + 4); }
         } else if (a.type === 'hline') {
           if (!ok(a.y)) return;
@@ -455,6 +494,7 @@
       }
       if (hoverPos) drawHover(hoverPos.x, hoverPos.y);
       describe(vis, dx0, dx1, y0, y1);
+      if (revealStart) schedule();
     }
 
     // Screen-reader summary of what the canvas currently shows.
@@ -531,7 +571,9 @@
         line.appendChild(document.createTextNode(r.label + ': ' + fmtValue(r.x, xs, L.logX, opts.xUnit) + ', ' + fmtValue(r.y, ys, L.logY, opts.yUnit) + (r.extra ? '  ' + r.extra : '')));
         tip.appendChild(line);
       });
+      var wasHidden = tip.hidden;
       tip.hidden = !rows.length;
+      if (wasHidden && !tip.hidden && MO()) MO().popIn(tip);   // pop in when it first appears, not on every move
       if (rows.length) {
         var tw = tip.offsetWidth, thh = tip.offsetHeight;
         tip.style.left = (px + 14 + tw > L.W ? px - 14 - tw : px + 14) + 'px';
@@ -655,7 +697,14 @@
     function csvField(v) { var s = String(v); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; }
 
     var api = {
-      setData: function (arr) { series = arr.slice(); schedule(); return api; },
+      setData: function (arr) {
+        series = arr.slice(); newData = true;
+        if (!revealDone && MO() && (series.some(revealable) || (opts.annotations || []).some(function (a) { return a.type === 'band' || a.type === 'vline'; }))) {
+          revealDone = true;
+          if (MO().allows('fade') && !MO().busy()) revealStart = performance.now();
+        }
+        schedule(); return api;
+      },
       setSeries: function (arr) { return api.setData(arr); },
       addSeries: function (s) { series.push(s); schedule(); return api; },
       setOptions: function (o) { Object.assign(opts, o); schedule(); return api; },

@@ -2,7 +2,8 @@
  * @file Regenerates the README screenshots (docs/img) with headless Chrome over the DevTools protocol.
  * No npm packages; Node ≥ 22. Serve the folder first (python -m http.server 8000), then:
  *   CHROME=<browser exe> node ci/screenshots.mjs [outDir] [width] [height]
- * Writes <page>-<theme>.jpg for every page in light and dark at the given size (default 1280×800).
+ * Writes <page>-<theme>.jpg for every page in light and dark at the given size (default 1280×800). MOTION=full|reduced|off
+ * (default full) picks the motion level; tours are marked as seen so they do not cover the page.
  */
 import { spawn } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
@@ -41,7 +42,7 @@ try {
   await sleep(1500);
   for (const theme of ['light', 'dark']) {
     // Same origin for every page: set the theme and mark every tour as seen, then load each page.
-    await evaluate(`localStorage.setItem('sdr-web.theme', '${theme}');` +
+    await evaluate(`localStorage.setItem('sdr-web.theme', '${theme}');localStorage.setItem('sdr-web.motion', '${process.env.MOTION || 'full'}');` +
       PAGES.map((p) => `localStorage.setItem('sdr-web.tour.${p}.html', 'done');`).join(''));
     for (const p of PAGES) {
       await send('Page.navigate', { url: `${BASE}/${p}.html` });

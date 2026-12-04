@@ -79,11 +79,13 @@
   var actions = document.createElement('div');
   var actRow = document.createElement('div');
   actRow.className = 'btn-row';
-  var liveBtn = ui.button({ label: '▶ Live', cls: 'primary', title: 'Transmit new frames continuously (constellation persists and fades)', onClick: toggleLive });
+  var liveIcon = SDR.icons.morph('playstop', false), liveLabel = document.createElement('span');
+  var liveBtn = ui.button({ label: '', cls: 'primary', title: 'Transmit new frames continuously (constellation persists and fades)', onClick: toggleLive });
   var berBtn = ui.button({ label: 'Quick BER check', title: 'Run frames at the current settings until ≥ 100 errors or 10⁶ bits', onClick: toggleBer });
   var actProg = document.createElement('progress');
   actProg.max = 1; actProg.hidden = true;
-  var sweepBtn = ui.button({ label: '📈 Sweep this setup', title: 'Open the BER page with this exact setup as a new curve (Eb/N0 sweep)', onClick: function () {
+  liveLabel.textContent = 'Live'; liveBtn.el.appendChild(liveIcon); liveBtn.el.appendChild(liveLabel);
+  var sweepBtn = ui.button({ label: '', icon: 'chart', text: 'Sweep this setup', title: 'Open the BER page with this exact setup as a new curve (Eb/N0 sweep)', onClick: function () {
     location.href = 'ber.html#import=' + encodeURIComponent(JSON.stringify(page.state()));
   } });
   actRow.appendChild(liveBtn.el); actRow.appendChild(berBtn.el); actRow.appendChild(sweepBtn.el); actRow.appendChild(actProg);
@@ -151,7 +153,6 @@
   function seq(n) { var a = new Float64Array(n); for (var i = 0; i < n; i++) a[i] = i; return a; }
   function db(re, im) { return 10 * Math.log10(re * re + im * im + 1e-30); }
 
-  var history = [];
   function draw(s, r, live) {
     var t = r.traces, sps = r.cfg.sps, D = SDR.filters.rrcTaps(r.cfg.rolloff, sps, r.cfg.span).groupDelay, i;
     var decisionAnn = [{ type: 'vline', x: 0 }, { type: 'hline', y: 0 }];
@@ -164,10 +165,8 @@
     var ok = { x: [], y: [] }, bad = { x: [], y: [] };
     spread(t.payload.re.length, 3000).forEach(function (k) { var o = errSym.has(k) ? bad : ok; o.x.push(t.payload.re[k]); o.y.push(t.payload.im[k]); });
     var series = [];
-    if (live) {
-      history.unshift(ok); if (history.length > (SDR.shell && SDR.shell.reducedMotion() ? 1 : 6)) history.pop();   // reduced motion: no fade trail
-      for (i = history.length - 1; i >= 1; i--) series.push({ type: 'scatter', x: history[i].x, y: history[i].y, radius: 1.5, alpha: 0.5 * Math.pow(0.6, i), color: PAL[2] });
-    }
+    // Live: earlier frames persist as a fading phosphor trail (drawn once into the plot's trail layer, Motion Full only).
+    if (live) series.push({ type: 'scatter', trail: true, x: ok.x, y: ok.y, color: PAL[2] });
     series.push({ type: 'scatter', x: ok.x, y: ok.y, radius: 1.5, alpha: 0.75, color: PAL[2] });
     series.push({ type: 'scatter', x: bad.x, y: bad.y, radius: 2.6, color: PAL[3] });
     series.push(ideal);
@@ -306,6 +305,7 @@
     return cnt ? { min: min, below: below / cnt } : null;
   }
 
+  var wasGood = true;
   function updateReadouts(s, r) {
     var th = s.noise ? theoryFor(s) : 0, lk = r.lock, n = r.bitsTx.length, fs = fadeStats(r), ch = r.channel;
     function wrap1(v) { return v - Math.floor(v); }
@@ -326,6 +326,10 @@
       pil: r.pilots.count ? fmtPct(r.pilots.overhead) + ' / ' + fmtPct(r.pilots.efficiency) : 'no pilots / ' + fmtPct(r.pilots.efficiency)
     });
     page.setExplain(status(s, r, th, fs));
+    // Losing lock (or falling past BER 1e-2) glitches the explanation line and shakes the status chip once.
+    var good = (s.timingMode !== 'real' || lk.timing.locked) && (s.carrierMode !== 'real' || lk.carrier.locked) && r.ber < 1e-2;
+    if (wasGood && !good) { SDR.motion.glitch(document.getElementById('r-explain')); SDR.motion.shake(page.status.el); }
+    wasGood = good;
   }
 
   // The dominant problem, in order of how much it usually explains.
@@ -360,16 +364,15 @@
     var sent = document.createElement('p'); sent.className = 'text-io'; sent.textContent = txt;
     var lab2 = document.createElement('div'); lab2.className = 'text-io-label'; lab2.textContent = 'Received (wrong characters in red)';
     var got = document.createElement('p'); got.className = 'text-io';
-    var pos = 0, wrong = 0;
-    Array.from(txt).forEach(function (chr) {
+    var pos = 0, wrong = 0, chars = [], bad = new Set();
+    Array.from(txt).forEach(function (chr, k) {
       var b = enc.encode(chr), slice = rxBytes.subarray(pos, pos + b.length), same = slice.length === b.length;
       for (var i = 0; same && i < b.length; i++) if (slice[i] !== b[i]) same = false;
-      var span = document.createElement('span');
-      span.textContent = same ? chr : (dec.decode(slice) || '�');
-      if (!same) { span.className = 'bad'; wrong++; }
-      got.appendChild(span);
+      chars.push(same ? chr : (dec.decode(slice) || '�'));
+      if (!same) { bad.add(k); wrong++; }
       pos += b.length;
     });
+    SDR.motion.scramble(got, chars, bad);   // resolves left to right like bits decoding; wrong characters stay red
     var lab3 = document.createElement('div'); lab3.className = 'text-io-label';
     lab3.textContent = wrong ? wrong + ' of ' + Array.from(txt).length + ' characters wrong' : 'All characters correct';
     [lab1, sent, lab2, got, lab3].forEach(function (e) { textOut.appendChild(e); });
@@ -379,8 +382,8 @@
   var ac = null, task = null;
   function setBusy(which) {
     task = which;
-    liveBtn.el.textContent = which === 'live' ? '■ Stop live' : '▶ Live';
-    berBtn.el.textContent = which === 'ber' ? '■ Stop' : 'Quick BER check';
+    liveIcon.set(which === 'live'); liveLabel.textContent = which === 'live' ? 'Stop live' : 'Live';
+    berBtn.el.textContent = which === 'ber' ? 'Stop' : 'Quick BER check';
     liveBtn.setDisabled(which === 'ber'); berBtn.setDisabled(which === 'live');
     actProg.hidden = which !== 'ber';
   }
@@ -390,8 +393,7 @@
     if (task) return ac.abort();
     var s = page.state(), cfg = cfgFrom(s), rng = SDR.rng.createRng(s.seed), frames = 0, t0 = performance.now();
     if (!cfg.bits) cfg.nBits = Math.min(cfg.nBits, 2000);
-    history = [];
-    ac = new AbortController(); setBusy('live');
+    ac = new AbortController(); setBusy('live'); SDR.motion.quiet(true);
     ui.runChunked(function* () {
       for (;;) {
         var link = SDR.qpsk.createLink(cfg, rng);
@@ -406,7 +408,7 @@
       if (!(SDR.shell && SDR.shell.reducedMotion())) return false;
       var now = performance.now(); if (now < nextFrameAt) return true; nextFrameAt = now + 500; return false;
     } }).then(function (res) {
-      ac = null; setBusy(null); history = [];
+      ac = null; setBusy(null); SDR.motion.quiet(false);
       lastLive = res;
       commit(function () { page.status.set('Live stopped after ' + frames + ' frames (' + report(res) + ')', 'ok'); });
     });

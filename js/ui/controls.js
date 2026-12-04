@@ -245,8 +245,10 @@
 
   // button({ label, title, onClick, cls })
   function button(o) {
-    var b = el('button', 'btn' + (o.cls ? ' ' + o.cls : ''), o.label);
+    var b = el('button', 'btn' + (o.cls ? ' ' + o.cls : ''), o.icon ? undefined : o.label);
     b.type = 'button';
+    if (o.icon && SDR.icons) { b.appendChild(SDR.icons.svg(o.icon)); b.appendChild(document.createTextNode(o.text || o.label)); }
+    else if (o.icon) b.textContent = o.text || o.label;
     if (o.title) b.title = o.title;
     if (o.ariaLabel) b.setAttribute('aria-label', o.ariaLabel);
     b.addEventListener('click', o.onClick);
@@ -273,7 +275,9 @@
   // The body is greyed out while the switch is off, and expands when it is switched on (until folded by hand).
   function section(title, tog, children) {
     var d = el('div', 'ctl-section'), head = el('div', 'ctl-section-head'), id = nextId('sec');
-    var btn = el('button', 'ctl-section-title', title);
+    var btn = el('button', 'ctl-section-title');
+    if (SDR.icons) btn.appendChild(SDR.icons.svg('chevron', 'chev'));
+    btn.appendChild(document.createTextNode(title));
     btn.type = 'button'; btn.setAttribute('aria-expanded', 'false'); btn.setAttribute('aria-controls', id);
     head.appendChild(btn);
     if (tog) { tog.el.classList.add('ctl-section-switch'); tog.input.setAttribute('aria-label', title + ' on/off'); head.appendChild(tog.el); }

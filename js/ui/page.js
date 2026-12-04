@@ -48,6 +48,7 @@
     plots.insertBefore(el('p', 'muted hint', 'Plots: hover to read values · wheel to zoom (Shift: x only, Alt: y only) · drag to pan · ' +
       'right-drag or Ctrl+drag to box-zoom · double-click to reset · click legend entries to hide them.'), card.nextSibling);
     function addCard(c) { plots.insertBefore(c, explainer || null); return c; }
+    if (explainer) SDR.motion.book(explainer);
 
     function state() { return ui.stateOf(controls); }
 
@@ -134,7 +135,8 @@
         return { pre: pre, post: post };
       },
 
-      setReadouts: function (map) { Object.keys(map).forEach(function (k) { if (readEls[k]) readEls[k].textContent = map[k]; }); },
+      // Values roll to their new numbers (Motion Full, not while dragging or in Live mode) and always end exact.
+      setReadouts: function (map) { Object.keys(map).forEach(function (k) { if (readEls[k]) SDR.motion.roll(readEls[k], map[k]); }); },
       setExplain: function (t) { explain.textContent = t; },
 
       // A card placed in the plot column (in creation order). Returns the card element.
@@ -213,9 +215,10 @@
       seedControl: function () {
         var seed = ui.number({ key: 'seed', label: 'Seed', value: o.defaults.seed, min: 0, step: 1, onChange: commit,
           title: 'Random seed for the channel noise; the same seed reproduces the same run' });
-        var dice = ui.button({ label: '🎲', ariaLabel: 'Random seed', title: 'Pick a random seed', onClick: function () {
+        var dice = ui.button({ label: '', ariaLabel: 'Random seed', title: 'Pick a random seed', onClick: function () {
           seed.set(Math.floor(Math.random() * 1e6), true); commit();
         } });
+        dice.el.appendChild(SDR.icons.svg('dice'));
         seed.el.appendChild(dice.el);
         return seed;
       },
@@ -248,7 +251,7 @@
           ui.runChunked(so.task(state(), plot), { signal: ac.signal, onProgress: function (p) { prog.value = p; } }).then(function (res) {
             ac = null;
             start.setDisabled(false); stop.setDisabled(true); prog.hidden = true;
-            if (res.error) status.set('Sweep failed: ' + res.error.message, 'err');
+            if (res.error) { status.set('Sweep failed: ' + res.error.message, 'err'); SDR.motion.shake(status.el); }
             else status.set((res.aborted ? 'Sweep stopped' : 'Sweep done in ' + Math.round(performance.now() - t0) + ' ms') +
               ' (longest slice ' + Math.round(res.maxSliceMs) + ' ms)', 'ok');
           });
@@ -274,7 +277,7 @@
           }, 20);
         }
         function playBtn(label, title, which) {
-          return ui.button({ label: '▶ Play ' + label, title: title, onClick: function () {
+          return ui.button({ label: 'Play ' + label, icon: 'play', title: title, onClick: function () {
             sounds(function (snds) {
               var snd = snds[which];
               status.set('Playing ' + label + '…');
@@ -287,14 +290,14 @@
         [playBtn('original', 'Play the message m(t)', 'original'),
           playBtn('received', o.receivedTitle || 'Play the received signal', 'received'),
           playBtn('demodulated', 'Play the detector output', 'demodulated'),
-          ui.button({ label: '■ Stop', title: 'Stop playback', onClick: function () { SDR.audio.stop(); status.set('Stopped'); } })
+          ui.button({ label: 'Stop', icon: 'stop', title: 'Stop playback', onClick: function () { SDR.audio.stop(); status.set('Stopped'); } })
         ].forEach(function (b) { playRow.appendChild(b.el); });
         if (o.audio !== false) panel.appendChild(ui.group('Listen', [playRow, volume]));
 
         function resetAll() { ui.applyState(controls, o.defaults); sections.forEach(function (x) { x.sync(); }); commit(function () { status.set('Reset to defaults', 'ok'); }); }
         function copyLink() {
           ui.writeHash(state());
-          ui.copyText(location.href).then(function () { status.set('Link copied', 'ok'); },
+          ui.copyText(location.href).then(function () { status.set('Link copied', 'ok'); SDR.motion.toast('Link to this setup copied', 'ok'); },
             function () { status.set('Copy failed. The link is in the address bar.', 'err'); });
         }
         var linkRow = el('div', 'btn-row');
