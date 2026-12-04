@@ -77,6 +77,24 @@
         "value": "animation: var(--ease-spring)",
         "createdAt": "2026-12-04T22:24:27.899Z",
         "reason": "User's v1.1 brief asks for pop-in with overshoot (toasts, overlays, tooltips, cards)"
+      },
+      {
+        "rule": "wide-tracking",
+        "value": "*",
+        "files": [
+          "index.html"
+        ],
+        "createdAt": "2026-12-04T22:30:15.419Z",
+        "reason": "Measured with getComputedStyle (headless Edge, 375 and 1280 px): after trimming the nav wordmark from 0.08em to 0.04em, no rendered text element on index.html has letter-spacing >= 0.06em; the detector's '0.06em on body text' matches no element"
+      },
+      {
+        "rule": "flat-type-hierarchy",
+        "value": "*",
+        "files": [
+          "tests.html"
+        ],
+        "createdAt": "2026-12-04T22:30:15.748Z",
+        "reason": "Measured with getComputedStyle: h1 28px (1280) / 23px (375) Michroma, h2 18px, body 15px; h1:h2 = 1.56 / 1.28 (>= 1.25). The detector's 'body 13px, h1 16px, h2 16px' does not match the rendered page"
       }
     ]
   }
