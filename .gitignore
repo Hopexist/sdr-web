@@ -1,7 +1,8 @@
 # Tool and editor config (may hold personal paths or tokens)
 .claude/
 .claude-flow/
-.impeccable/
+.impeccable/*
+!.impeccable/config.json
 .vscode/
 .idea/
 settings.local.json

@@ -1,0 +1,83 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "organic-clip-path",
+        "value": "*",
+        "files": [
+          "index.html"
+        ],
+        "createdAt": "2026-12-04T22:23:41.008Z",
+        "reason": "User's v1.1 brief item 16 asks for a liquid page transition on FM; the polygon keyframes in css/style.css are that wipe, not an organic contour"
+      },
+      {
+        "rule": "organic-clip-path",
+        "value": "*",
+        "files": [
+          "am.html"
+        ],
+        "createdAt": "2026-12-04T22:23:41.247Z",
+        "reason": "User's v1.1 brief item 16 asks for a liquid page transition on FM; the polygon keyframes in css/style.css are that wipe, not an organic contour"
+      },
+      {
+        "rule": "organic-clip-path",
+        "value": "*",
+        "files": [
+          "fm.html"
+        ],
+        "createdAt": "2026-12-04T22:23:41.517Z",
+        "reason": "User's v1.1 brief item 16 asks for a liquid page transition on FM; the polygon keyframes in css/style.css are that wipe, not an organic contour"
+      },
+      {
+        "rule": "organic-clip-path",
+        "value": "*",
+        "files": [
+          "qpsk.html"
+        ],
+        "createdAt": "2026-12-04T22:23:41.828Z",
+        "reason": "User's v1.1 brief item 16 asks for a liquid page transition on FM; the polygon keyframes in css/style.css are that wipe, not an organic contour"
+      },
+      {
+        "rule": "organic-clip-path",
+        "value": "*",
+        "files": [
+          "ber.html"
+        ],
+        "createdAt": "2026-12-04T22:23:42.108Z",
+        "reason": "User's v1.1 brief item 16 asks for a liquid page transition on FM; the polygon keyframes in css/style.css are that wipe, not an organic contour"
+      },
+      {
+        "rule": "organic-clip-path",
+        "value": "*",
+        "files": [
+          "tests.html"
+        ],
+        "createdAt": "2026-12-04T22:23:42.384Z",
+        "reason": "User's v1.1 brief item 16 asks for a liquid page transition on FM; the polygon keyframes in css/style.css are that wipe, not an organic contour"
+      },
+      {
+        "rule": "organic-clip-path",
+        "value": "*",
+        "files": [
+          "404.html"
+        ],
+        "createdAt": "2026-12-04T22:23:42.645Z",
+        "reason": "User's v1.1 brief item 16 asks for a liquid page transition on FM; the polygon keyframes in css/style.css are that wipe, not an organic contour"
+      },
+      {
+        "rule": "bounce-easing",
+        "value": "cubic-bezier(0.34, 1.56, 0.64, 1)",
+        "createdAt": "2026-12-04T22:24:27.580Z",
+        "reason": "User's v1.1 brief asks for an overshoot spring easing preset and pop-in with overshoot; used only for pop-ins and toggles"
+      },
+      {
+        "rule": "bounce-easing",
+        "value": "animation: var(--ease-spring)",
+        "createdAt": "2026-12-04T22:24:27.899Z",
+        "reason": "User's v1.1 brief asks for pop-in with overshoot (toasts, overlays, tooltips, cards)"
+      }
+    ]
+  }
+}
