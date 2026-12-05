@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>QPSK modem · sdr-web</title>
+<title>Digital link · sdr-web</title>
 <link rel="stylesheet" href="css/fonts.css">
 <link rel="stylesheet" href="css/style.css">
 <meta name="color-scheme" content="dark light">
@@ -12,9 +12,9 @@
 <script src="js/ui/icons.js"></script>
 </head>
 <body>
-<header><nav><a class="brand" href="index.html">sdr-web</a><a href="am.html">AM</a><a href="fm.html">FM</a><a href="qpsk.html" aria-current="page">QPSK</a><a href="ber.html">BER</a><a href="tests.html">Tests</a></nav></header>
+<header><nav><a class="brand" href="index.html">sdr-web</a><a href="am.html">AM</a><a href="fm.html">FM</a><a href="qpsk.html" aria-current="page">Digital</a><a href="ber.html">BER</a><a href="tests.html">Tests</a></nav></header>
 <main class="wide">
-<h1>QPSK: a complete digital link</h1>
+<h1>Digital link: BPSK to 16-QAM</h1>
 <div class="sim-layout">
   <aside id="controls" class="panel" aria-label="Simulation controls"></aside>
   <section class="plots" id="plots">
@@ -23,6 +23,14 @@
       <p><strong>QPSK and Gray coding.</strong> Each symbol carries two bits as one of four phases, (±1 ± j)/√2, normalized so
         the average symbol energy Es = 1. Gray coding puts bit pairs that differ in one bit next to each other, so the most
         likely mistake (to a neighbour, 90° away) costs one bit, not two. That gives the classic BER = Q(√(2·Eb/N0)).</p>
+      <p><strong>More bits per symbol.</strong> The Modulation selector swaps the constellation; everything else stays.
+        BPSK sends 1 bit per symbol, QPSK 2, 8-PSK 3 and 16-QAM 4, all scaled to Es = 1 and Gray-mapped, so each step up
+        packs the points closer: to reach a BER of 1e-4, 8-PSK needs 3.3 dB more Eb/N0 than QPSK and 16-QAM 3.8 dB more
+        (BPSK and QPSK need the same Eb/N0; QPSK just carries twice the bits). The receiver adapts: the coarse CFO estimate raises the signal to the M-th power (8th for
+        8-PSK, 4th for 16-QAM), the PLL slices against the chosen constellation, and the preamble (always QPSK) resolves
+        the 45° or 90° ambiguity. 16-QAM also needs the right amplitude for its inner/outer thresholds, so a
+        decision-directed AGC sets the scale first. Its outer points are also the first to be clipped by an ADC with
+        too little backoff, which QPSK barely notices.</p>
       <p><strong>RRC and the matched filter.</strong> Symbols are shaped by a root-raised-cosine pulse, and the receiver filters
         with the same pulse. Together they make a raised cosine, which is zero at every other symbol instant (no
         inter-symbol interference), and the matched filter maximizes SNR at the sampling instant. The roll-off β trades
@@ -88,6 +96,7 @@
 <script src="js/digital/sequences.js"></script>
 <script src="js/digital/sync.js"></script>
 <script src="js/digital/equalizer.js"></script>
+<script src="js/digital/coding.js"></script>
 <script src="js/digital/qpsk.js"></script>
 <script src="js/audio.js"></script>
 <script src="js/ui/controls.js"></script>

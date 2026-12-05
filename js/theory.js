@@ -1,6 +1,7 @@
 /**
  * @file SDR.theory — closed-form results (pure). Eb/N0 arguments in dB.
- * qpskAwgn(ebn0Db) = Q(√(2Eb/N0)); qpskPhaseError(ebn0Db, phi rad); dqpskAwgn (DE-QPSK ≈ 2p(1−p));
+ * qpskAwgn(ebn0Db) = Q(√(2Eb/N0)); bpskAwgn; mpskAwgn(ebn0Db, M) (nearest neighbour); qam16Awgn (exact Gray);
+ * berAwgn(mod, ebn0Db); qpskPhaseError(ebn0Db, phi rad); dqpskAwgn (DE-QPSK ≈ 2p(1−p));
  * qpskRayleigh(ebn0Db); qpskRician(ebn0Db, kDb) (Craig/MGF, Simpson); adcSqnr(bits, backoffDb) dB;
  * qpskEbn0ForBer(p), rayleighEbn0ForBer(p) (inverses); wilsonInterval(k, n, z) → [lo, hi];
  * normalQuantileUpper(p) → z with P(Z > z) = p; chi2Quantile(p, k).
@@ -13,6 +14,37 @@
 
   // Gray-coded coherent QPSK in AWGN: Pb = Q(√(2·Eb/N0)).
   function qpskAwgn(ebn0Db) { return SDR.mathx.Q(Math.sqrt(2 * lin(ebn0Db))); }
+
+  // BPSK, coherent, AWGN (exact): Pb = Q(√(2·Eb/N0)) — the same per-bit result as Gray QPSK.
+  function bpskAwgn(ebn0Db) { return SDR.mathx.Q(Math.sqrt(2 * lin(ebn0Db))); }
+
+  // Gray M-PSK, nearest-neighbour approximation (Proakis & Salehi, Digital Communications, 5th ed., §4.3):
+  //   Ps ≈ 2·Q(√(2·k·Eb/N0)·sin(π/M)),  Pb ≈ Ps/k  (Gray: a neighbour error costs one bit), k = log2 M.
+  // Exact for M = 4; for 8-PSK it is within 1 % once Pb < 1e-1 (second neighbours are 2.6× farther).
+  function mpskAwgn(ebn0Db, M) {
+    var k = Math.log2(M);
+    return (2 / k) * SDR.mathx.Q(Math.sqrt(2 * k * lin(ebn0Db)) * Math.sin(Math.PI / M));
+  }
+
+  // Square 16-QAM with Gray mapping per axis, AWGN (exact; Cho & Yoon, IEEE Trans. Commun. 50(7), 2002):
+  //   Pb = ¼·[3·Q(√(0.8γ)) + 2·Q(3√(0.8γ)) − Q(5√(0.8γ))],  γ = Eb/N0.
+  // Derivation: levels ±d, ±3d with d² = Es/10 and Es = 4Eb, so d/σ = √(0.8γ). The sign bit errs with
+  // (q1 + q3)/2, the outer/inner bit with (2q1 + q3 − q5)/2 (q_n = Q(n·d/σ)); the average of the two is the above.
+  function qam16Awgn(ebn0Db) {
+    var a = Math.sqrt(0.8 * lin(ebn0Db)), Q = SDR.mathx.Q;
+    return 0.25 * (3 * Q(a) + 2 * Q(3 * a) - Q(5 * a));
+  }
+
+  // Theory BER in AWGN for a modulation name (SDR.mapping): bpsk, qpsk, 8psk, 16qam.
+  function berAwgn(mod, ebn0Db) {
+    switch (mod || 'qpsk') {
+      case 'bpsk': return bpskAwgn(ebn0Db);
+      case 'qpsk': return qpskAwgn(ebn0Db);
+      case '8psk': return mpskAwgn(ebn0Db, 8);
+      case '16qam': return qam16Awgn(ebn0Db);
+      default: return NaN;
+    }
+  }
 
   // Static carrier phase error φ: each axis sees amplitude (cosφ ∓ sinφ)/√2.
   function qpskPhaseError(ebn0Db, phi) {
@@ -83,7 +115,7 @@
   // Inverse of qpskRayleigh (closed form): γ = (1 − 2p)² / (1 − (1 − 2p)²).
   function rayleighEbn0ForBer(p) { var a = (1 - 2 * p) * (1 - 2 * p); return 10 * Math.log10(a / (1 - a)); }
 
-  SDR.theory = { qpskAwgn: qpskAwgn, qpskPhaseError: qpskPhaseError, dqpskAwgn: dqpskAwgn,
+  SDR.theory = { qpskAwgn: qpskAwgn, bpskAwgn: bpskAwgn, mpskAwgn: mpskAwgn, qam16Awgn: qam16Awgn, berAwgn: berAwgn, qpskPhaseError: qpskPhaseError, dqpskAwgn: dqpskAwgn,
     qpskRayleigh: qpskRayleigh, qpskRician: qpskRician, adcSqnr: adcSqnr, rayleighEbn0ForBer: rayleighEbn0ForBer,
     qpskEbn0ForBer: qpskEbn0ForBer, wilsonInterval: wilsonInterval, normalQuantileUpper: normalQuantileUpper, chi2Quantile: chi2Quantile };
 })();

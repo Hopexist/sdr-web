@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.2.0-dev
+
+### Higher-order modulation
+- `SDR.mapping.constellation(name)`: BPSK, QPSK, 8-PSK and 16-QAM with Gray mapping, Es = 1, hard demap and max-log
+  LLRs. The QPSK functions stay as they were, so every QPSK result is bit-exact with 1.1.0.
+- The link takes `cfg.modulation`. The coarse CFO estimate uses the M-th power (2nd for BPSK, 4th for QPSK and 16-QAM,
+  8th for 8-PSK), the decision-directed PLL slices against the chosen constellation, and the QPSK preamble resolves the
+  180°/90°/45° ambiguity. 16-QAM gets an AGC before decisions (seeded from the preamble, then decision-directed), and
+  its lead-in and preamble sit on the corner ring: unit-amplitude QPSK made the PLL false-lock 26.6° off onto the
+  (±3 ± j)/√10 points.
+- Theory: exact BPSK, nearest-neighbour M-PSK and exact Gray 16-QAM (Cho & Yoon) in `SDR.theory.berAwgn`.
+- The QPSK page is now "Digital link" (same file and URL) with a Modulation selector and decision regions that follow
+  the constellation. BER presets: "Modulation comparison" and "Clipping: QPSK vs 16-QAM".
+
 ## 1.1.0 — Design and motion
 
 - New "instrument panel" design: dark-first with a matching light theme, one accent (scope cyan) plus lock / warning /

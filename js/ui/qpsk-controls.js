@@ -7,7 +7,7 @@
   'use strict';
   var SDR = (window.SDR = window.SDR || {});
   var ui = SDR.ui;
-  var DEFAULTS = { ebn0: 10, sps: 8, rolloff: 0.35, spanAuto: true, span: 16, nbits: 4000, diff: false, input: 'random', text: 'Hello, world!',
+  var DEFAULTS = { mod: 'qpsk', ebn0: 10, sps: 8, rolloff: 0.35, spanAuto: true, span: 16, nbits: 4000, diff: false, input: 'random', text: 'Hello, world!',
     noise: true, phase: 30, cfo: 0.01, timing: 0.3, drift: 0,
     fadeOn: false, fadeModel: 'rayleigh', fadeMode: 'jakes', fadeBlock: 64, fdTs: 0.001, kDb: 10,
     mpOn: false, mpPreset: 'mild', mpSpacing: 1, mpRms: 1, mpFade: false,
@@ -25,7 +25,10 @@
     }
 
     var c = {
-      ebn0: slider({ key: 'ebn0', label: 'Eb/N0', min: -2, max: 30, step: 0.5, unit: 'dB', value: DEFAULTS.ebn0, title: 'Energy per bit over noise density. Es/N0 = Eb/N0 + 3.01 dB for QPSK.' }),
+      mod: sel('mod', 'Modulation', [{ value: 'bpsk', label: 'BPSK (1 bit/symbol)' }, { value: 'qpsk', label: 'QPSK (2 bits/symbol)' },
+        { value: '8psk', label: '8-PSK (3 bits/symbol)' }, { value: '16qam', label: '16-QAM (4 bits/symbol)' }],
+        'Gray-mapped constellation with Es = 1. The preamble and pilots stay QPSK; the carrier loop is decision-directed for all.'),
+      ebn0: slider({ key: 'ebn0', label: 'Eb/N0', min: -2, max: 30, step: 0.5, unit: 'dB', value: DEFAULTS.ebn0, title: 'Energy per bit over noise density. Es/N0 = Eb/N0 + 10·log10(bits per symbol): +3.01 dB for QPSK, +6.02 dB for 16-QAM.' }),
       sps: slider({ key: 'sps', label: 'Samples / symbol', min: 2, max: 16, step: 1, value: DEFAULTS.sps, title: 'Oversampling of the RRC-shaped signal' }),
       rolloff: slider({ key: 'rolloff', label: 'RRC roll-off β', min: 0.1, max: 1, step: 0.05, value: DEFAULTS.rolloff, title: 'Excess bandwidth: occupied band is (1 + β)·Rs' }),
       spanAuto: tog('spanAuto', 'Automatic filter span', 'Span ≥ 12 symbols, 16–20 for small roll-off (truncation ISI below −45 dB)'),
@@ -88,7 +91,7 @@
     return {
       c: c,
       groups: {
-        signal: [c.ebn0, c.sps, c.rolloff, c.spanAuto, c.span, c.nbits, c.diff],
+        signal: [c.mod, c.ebn0, c.sps, c.rolloff, c.spanAuto, c.span, c.nbits, c.diff],
         input: [c.input, c.text],
         channel: [c.noise, c.phase, c.cfo, c.timing, c.drift],
         receiver: [c.cfoMode, c.timingMode, c.eq, c.eqTaps, c.eqMain, c.eqMu, c.eqFrac, c.carrierMode, c.pilotEvery, c.frameMode, c.tBnT, c.cBnT, c.zeta]
@@ -101,6 +104,7 @@
         ['ADC', c.adcOn, [c.adcBits, c.adcBackoff]]],
       sync: function (s) {
         c.nbits.setDisabled(s.input === 'text');
+        c.diff.el.hidden = (s.mod || 'qpsk') !== 'qpsk';
         c.text.el.hidden = s.input !== 'text';
         c.ebn0.setDisabled(!s.noise);
         c.span.setDisabled(s.spanAuto);
@@ -120,7 +124,7 @@
   function cfgFrom(s) {
     var mpTaps = SDR.channel.multipathPresets(s.mpPreset, { spacing: +s.mpSpacing, rmsDelay: s.mpRms });
     return {
-      nBits: Math.round(s.nbits), bits: s.input === 'text' ? SDR.qpsk.textToBits(s.text || ' ') : null, diff: s.diff,
+      modulation: s.mod || 'qpsk', nBits: Math.round(s.nbits), bits: s.input === 'text' ? SDR.qpsk.textToBits(s.text || ' ') : null, diff: s.diff,
       sps: Math.round(s.sps), rolloff: s.rolloff, span: s.spanAuto ? 'auto' : Math.round(s.span), ebn0Db: s.ebn0, noise: s.noise,
       pilotEvery: s.carrierMode === 'pilot' ? Math.round(s.pilotEvery) : 0,
       channel: {

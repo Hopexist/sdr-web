@@ -4,7 +4,7 @@
  * { fs Hz, loopBw Hz, zeta }); qpskDD(zr, zi) decision-directed detector (Kp = 1);
  * farrow(x, t samples, out) cubic interpolation; createTimingLoop / timingLoop(x, { sps, t0 samples, bnT, zeta, kp } |
  * { sps, ideal(k) }) Gardner TED with NCO strobe; gardnerKp(rolloff, sps, span) measured S-curve slope (per sample);
- * cfoFourthPower(x, { skip, maxN }) → { f cycles/sample }; lockStatus(err, { floor, lockVar }) → { locked, convergence }.
+ * cfoPower(x, { power, skip, maxN }) / cfoFourthPower → { f cycles/sample }; ddDetector(constellation); lockStatus(err, { floor, lockVar }) → { locked, convergence }.
  */
 (function () {
   'use strict';
@@ -162,19 +162,23 @@
     return (kpCache[key] = (meanErr(d) - meanErr(-d)) / (2 * d));
   }
 
-  // Coarse CFO by the 4th-power method: x⁴ strips QPSK modulation (every point^4 = −1), leaving a
-  // line at 4Δf. Hann window, zero-padded FFT, log-parabolic interpolation between bins.
-  // o: { skip (samples to ignore at the start), maxN (acquisition window, default 2^14 samples) }.
-  // Returns { f (cycles/sample), peakDb }.
+  // Coarse CFO by the M-th power method: x^M strips M-PSK modulation (every point^M is the same constant),
+  // leaving a line at M·Δf. QPSK and 16-QAM use the 4th power (16-QAM's corner and diagonal points give
+  // E[x⁴] ≠ 0), 8-PSK the 8th, BPSK the 2nd. Hann window, zero-padded FFT, log-parabolic interpolation.
+  // o: { power (2 | 4 | 8, default 4), skip (samples to ignore at the start), maxN (window, default 2^14) }.
+  // Unambiguous range |Δf| < 1/(2·power) cycles/sample. Returns { f (cycles/sample), peakDb }.
   var CFO_WINDOW = 1 << 14;
-  function cfoFourthPower(x, o) {
-    var skip = (o && o.skip) || 0, N = Math.min(x.re.length - skip, (o && o.maxN) || CFO_WINDOW);
+  function cfoPower(x, o) {
+    var skip = (o && o.skip) || 0, N = Math.min(x.re.length - skip, (o && o.maxN) || CFO_WINDOW), P = (o && o.power) || 4;
     if (N < 16) return { f: 0, peakDb: -Infinity };
     var nfft = SDR.mathx.nextPow2(N) * 2, re = new Float64Array(nfft), im = new Float64Array(nfft);
     for (var i = 0; i < N; i++) {
       var a = x.re[skip + i], b = x.im[skip + i], sr = a * a - b * b, si = 2 * a * b; // z²
       var w = 0.5 - 0.5 * Math.cos((TWO_PI * i) / (N - 1));
-      re[i] = (sr * sr - si * si) * w; im[i] = 2 * sr * si * w;                     // z⁴
+      if (P === 2) { re[i] = sr * w; im[i] = si * w; continue; }
+      var qr = sr * sr - si * si, qi = 2 * sr * si;                                   // z⁴
+      if (P === 8) { var t = qr * qr - qi * qi; qi = 2 * qr * qi; qr = t; }           // z⁸
+      re[i] = qr * w; im[i] = qi * w;
     }
     SDR.fft.fft(re, im);
     var best = 0, bm = -1;
@@ -182,9 +186,17 @@
     function lg(k) { k = (k + nfft) % nfft; return 0.5 * Math.log(re[k] * re[k] + im[k] * im[k] + 1e-300); }
     var l = lg(best - 1), c = lg(best), r = lg(best + 1), den = l - 2 * c + r;
     var delta = den !== 0 ? (0.5 * (l - r)) / den : 0;
-    var f4 = (best + delta) / nfft;
-    if (f4 >= 0.5) f4 -= 1;
-    return { f: f4 / 4, peakDb: 10 * Math.log10(bm) };
+    var fP = (best + delta) / nfft;
+    if (fP >= 0.5) fP -= 1;
+    return { f: fP / P, peakDb: 10 * Math.log10(bm) };
+  }
+  function cfoFourthPower(x, o) { return cfoPower(x, Object.assign({}, o, { power: 4 })); }
+
+  // Decision-directed phase detector for any constellation C (SDR.mapping.constellation): angle(z·conj(d)),
+  // d = nearest point. Gain 1 rad/rad at high SNR. QPSK uses qpskDD (same result, no table lookup).
+  function ddDetector(C) {
+    if (C.name === 'qpsk') return qpskDD;
+    return function (zr, zi) { var d = C.slice(zr, zi); return Math.atan2(zi * d.re - zr * d.im, zr * d.re + zi * d.im); };
   }
 
   // Lock detection from the loop error: windowed variance V_k (32 symbols). Settled level = median of
@@ -207,5 +219,5 @@
   }
 
   SDR.sync = { pll: pll, createPll: createPll, loopGains: loopGains, qpskDD: qpskDD, farrow: farrow, timingLoop: timingLoop,
-    createTimingLoop: createTimingLoop, gardnerKp: gardnerKp, cfoFourthPower: cfoFourthPower, CFO_WINDOW: CFO_WINDOW, lockStatus: lockStatus };
+    createTimingLoop: createTimingLoop, gardnerKp: gardnerKp, cfoFourthPower: cfoFourthPower, cfoPower: cfoPower, ddDetector: ddDetector, CFO_WINDOW: CFO_WINDOW, lockStatus: lockStatus };
 })();

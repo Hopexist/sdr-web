@@ -2,7 +2,7 @@
 
 [![tests](https://github.com/Hopexist/sdr-web/actions/workflows/tests.yml/badge.svg)](https://github.com/Hopexist/sdr-web/actions/workflows/tests.yml)
 
-A software-defined radio simulator that runs entirely in the browser: AM, FM and a full QPSK link, a channel with
+A software-defined radio simulator that runs entirely in the browser: AM, FM and a full digital link (BPSK to 16-QAM), a channel with
 noise, fading, multipath and hardware impairments, and Monte Carlo BER curves checked against theory.
 Plain HTML, CSS and JavaScript, with no install and no libraries.
 
@@ -16,9 +16,9 @@ Plain HTML, CSS and JavaScript, with no install and no libraries.
 |---|---|
 | **AM** | Tone, two-tone, chirp or your own audio file; DSB-LC / DSB-SC; envelope vs coherent detection; hear the result; output SNR vs CNR with theory. |
 | **FM** | Set Δf and W and watch Carson's band and the Bessel sidebands J_n(β)²; discriminator or PLL demodulator; 75 µs emphasis; push the CNR down and *hear* the threshold clicks. |
-| **QPSK** | A complete digital receiver: RRC matched filter, 4th-power CFO estimate, Gardner timing with a Farrow interpolator, decision-directed PLL, equalizers (NLMS, CMA, zero-forcing), preamble/pilot channel estimates, frame sync. Every stage can be **Real** or **Ideal**, and you see the constellation after each one. |
+| **Digital link** (`qpsk.html`) | BPSK, QPSK, 8-PSK or 16-QAM (Gray, Es = 1) through a complete digital receiver: RRC matched filter, 4th-power CFO estimate, Gardner timing with a Farrow interpolator, decision-directed PLL, equalizers (NLMS, CMA, zero-forcing), preamble/pilot channel estimates, frame sync. Every stage can be **Real** or **Ideal**, and you see the constellation after each one. |
 | **BER** | Sweep any parameter (Eb/N0, ADC bits, loop bandwidth, Doppler…), watch points land on the theory curve with 95% confidence intervals, read off implementation loss, export CSV/JSON/PNG. Runs in a Web Worker pool when served over http. |
-| **Tests** | 234 checks run in your browser: DSP building blocks, noise scaling, noiseless loopbacks, sync loops locking, BER inside its confidence interval of theory. |
+| **Tests** | 281 checks run in your browser: DSP building blocks, noise scaling, noiseless loopbacks, sync loops locking, BER inside its confidence interval of theory. |
 
 Every run is reproducible from its seed, and "Copy link" puts the whole setup in the URL.
 Keyboard: `Space` run/play, `R` reset, `L` copy link, `T` theme, `?` for the list.
@@ -44,6 +44,9 @@ Numbers measured with the simulator itself (BER page presets and `tests.html`); 
 | Check | Simulated | Theory / reference |
 |---|---|---|
 | QPSK in AWGN, ideal sync: loss at BER 1e-3 / 1e-4 | −0.01 dB / −0.09 dB | 0 dB (Q(√(2Eb/N0))) |
+| BPSK / 8-PSK / 16-QAM in AWGN, ideal sync: loss at 1e-3 / 1e-4 | −0.05 / −0.07, 0.00 / 0.06, −0.03 / −0.02 dB | 0 dB (exact BPSK, nearest-neighbour 8-PSK, exact Gray 16-QAM) |
+| 8-PSK / 16-QAM with real sync (CFO, timing, phase) | 0.28 dB / 0.37 dB loss near 1e-3 | small, > 0 |
+| 8-bit ADC clipping at −4 dB backoff: BER growth | QPSK × 1.5, 16-QAM × 55 | QPSK needs signs only |
 | QPSK, full real sync chain: loss at 1e-3 / 1e-4 | 0.10 dB / 0.14 dB | small, > 0 (loop jitter) |
 | Rayleigh fading: diversity slope | 0.98 decades/decade | 1 (0.999 over the same range) |
 | Rician K = 10 dB, BER at the test point | 6.98e-4 | 7.01e-4 |
@@ -71,7 +74,7 @@ preset 1 11.0 → 6.3 s, preset 2 13.1 → 6.5 s, preset 4 25.3 → 8.8 s, prese
 
 ## Tests
 
-Open `tests.html`. The banner should read **PASS 234 / 234**; the plots below it are demos to check by eye.
+Open `tests.html`. The banner should read **PASS 281 / 281**; the plots below it are demos to check by eye.
 
 CI runs the same page on every push: [.github/workflows/tests.yml](.github/workflows/tests.yml) serves the site,
 drives headless Chrome over the DevTools protocol ([ci/run-browser-tests.mjs](ci/run-browser-tests.mjs), no npm),
@@ -115,8 +118,8 @@ History: [CHANGELOG.md](CHANGELOG.md).
 
 <!-- DRAFT: edit -->
 - **Clipping barely hurts QPSK.** All four points have the same amplitude and the information is in the signs of
-  I and Q, so clipping the peaks at 0 dB backoff costs much less than its SQNR suggests. A multi-level constellation
-  like 16-QAM would not be so forgiving.
+  I and Q, so clipping the peaks at 0 dB backoff costs much less than its SQNR suggests. 16-QAM is not so forgiving:
+  at −4 dB backoff its BER grows 55-fold while QPSK's grows 1.5-fold.
 
 <!-- DRAFT: edit -->
 - **Equalizers can't fix spectral nulls.** A zero-forcing equalizer inverts the channel, so a deep null becomes huge
@@ -129,7 +132,6 @@ History: [CHANGELOG.md](CHANGELOG.md).
 
 ## Limitations and future work
 
-- Only QPSK: 8-PSK and 16-QAM (with theory curves) are next.
 - No channel coding: a rate-1/2 convolutional code with hard- and soft-decision Viterbi would show coding gain.
 - No OFDM (cyclic prefix, per-subcarrier equalization).
 - Floating point only: a fixed-point receiver (quantized matched filter and PLL, BER vs word length) would bridge to

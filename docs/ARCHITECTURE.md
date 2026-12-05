@@ -22,11 +22,11 @@ js/
   analog/am.js   SDR.am       AM modulate / envelope + coherent demod
   analog/fm.js   SDR.fm       FM transmit / receive, discriminator, PLL demod, emphasis, clicks
   digital/
-    mapping.js   SDR.mapping  Gray QPSK map / demap, differential coding
+    mapping.js   SDR.mapping  Gray BPSK / QPSK / 8-PSK / 16-QAM map, hard + max-log LLR demap, differential QPSK
     sequences.js SDR.seq      m-sequences, preamble
-    sync.js      SDR.sync     PLL, loop gains, Gardner + Farrow timing loop, 4th-power CFO, lock detection
+    sync.js      SDR.sync     PLL, DD detectors, loop gains, Gardner + Farrow timing loop, M-th-power CFO, lock detection
     equalizer.js SDR.eq       NLMS (T, T/2), CMA, zero-forcing
-    qpsk.js      SDR.qpsk     frame builder, streaming link createLink → step / finish
+    qpsk.js      SDR.qpsk     frame builder, streaming link createLink → step / finish (any cfg.modulation)
   ber.js         SDR.ber      Monte Carlo sweep engine, stop rules, seeds, worker pool
   ber-worker.js               classic Web Worker running one sweep point (http(s) only)
   audio.js       SDR.audio    Web Audio load / play
@@ -158,7 +158,7 @@ equalizer can train on the known preamble.
 
 ## Tests and CI
 
-`tests.html` runs `js/tests.js` in the browser (234 checks) and writes `PASS n/n` into `<pre id="ci-result">`.
+`tests.html` runs `js/tests.js` in the browser (281 checks) and writes `PASS n/n` into `<pre id="ci-result">`.
 `.github/workflows/tests.yml` serves the folder with `python3 -m http.server`, then `ci/run-browser-tests.mjs`
 drives the preinstalled headless Chrome over the DevTools protocol: it waits for `PASS`, then loads every page and
 fails on any uncaught exception, console error, or the `data-error` attribute the error banner sets.

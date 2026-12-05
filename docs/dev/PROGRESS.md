@@ -30,3 +30,29 @@ Measured with `getComputedStyle` in headless Edge at 1280 px and 375 px.
 | tests.html: "flat type hierarchy (body 13px, h1 16px, h2 16px)" | Rendered: h1 28 px (1280) / 23 px (375) Michroma; h2 18 px; body 15 px. h1 : h2 = 1.56 / 1.28. | False alarm (sizes do not match the rendered page; every ratio to the title ≥ 1.25). | Suppressed for tests.html with the measured values as the reason. |
 
 After this, `impeccable detect` reports 0 findings for index.html and tests.html.
+
+## Unattended run (started 2026-12-05 01:25 UTC)
+
+Time box: stop new work at ~04:10 UTC, report by 04:25 UTC.
+
+### Privacy search (the personal strings I gave you)
+
+- Searched (case-insensitive) every revision's content (`git grep` over `git rev-list --all`), every commit message,
+  author/committer names and emails, and the working tree including ignored files.
+- Six of the seven strings: **0 matches** anywhere.
+- The two-letter string with a trailing space: 0 matches as a word in commit messages or authors; in content it only
+  matches a two-letter JavaScript variable (a uniform random draw from generator b) in `js/tests.js` line 52,
+  present in all 9 revisions. Not personal; nothing to fix, nothing rewritten.
+
+### Feature A: higher-order modulation — done (see CHANGELOG)
+
+Decisions:
+- Lead-in: QPSK phases for every modulation except BPSK (BPSK keeps BPSK for a pure 2nd-power CFO line).
+- 16-QAM: lead-in and preamble on the corner ring (amplitude √1.8). Found by screenshot: at unit amplitude the DD PLL
+  false-locked 26.6° off onto the (±3 ± j)/√10 ring and lost ~100 payload symbols.
+- AGC: on the payload only (before decisions), seeded from the preamble amplitude, then decision-directed (μ = 0.005);
+  `rx.agc: 'auto'` turns it on for 16-QAM only, so QPSK stays bit-exact with 1.1.0.
+- Differential encoding stays QPSK-only (ignored for other modulations, hidden in the UI).
+- Theory overlays for 8-PSK/16-QAM: AWGN only (no closed form drawn for fading/phase error).
+- Nav label "QPSK" → "Digital" on every page; h1 "Digital link: BPSK to 16-QAM"; file and URL unchanged.
+- Impeccable: static detector 0 findings on qpsk.html / ber.html; its URL mode cannot launch a browser here.

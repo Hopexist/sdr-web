@@ -6,7 +6,7 @@
 /* global importScripts */
 self.window = self;   // the DSP files attach to window.SDR
 importScripts('core/rng.js', 'core/complex.js', 'core/mathx.js', 'core/fft.js', 'core/dsp.js', 'core/filters.js',
-  'channel.js', 'theory.js', 'digital/mapping.js', 'digital/sequences.js', 'digital/sync.js', 'digital/equalizer.js',
+  'channel.js', 'theory.js', 'digital/mapping.js', 'digital/sequences.js', 'digital/sync.js', 'digital/equalizer.js', 'digital/coding.js',
   'digital/qpsk.js', 'ber.js');
 
 self.onmessage = function (ev) {

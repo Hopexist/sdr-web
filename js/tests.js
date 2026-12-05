@@ -535,6 +535,105 @@
     check('wilsonInterval(10, 100) ≈ [0.0552, 0.1744]', Math.abs(w[0] - 0.0552) < 1e-3 && Math.abs(w[1] - 0.1744) < 1e-3, w.map(function (v) { return v.toFixed(4); }).join(', '));
   });
 
+  // ---------------- v1.2 A: higher-order modulation ----------------
+  group('Modulations', function () {
+    var MODS = SDR.mapping.MODULATIONS;
+    MODS.forEach(function (m) {
+      var C = SDR.mapping.constellation(m), es = 0, i, j, dmin = Infinity, grayOk = true, pairs = 0;
+      for (i = 0; i < C.M; i++) es += C.re[i] * C.re[i] + C.im[i] * C.im[i];
+      approx(C.label + ': average Es = 1', es / C.M, 1, 1e-12);
+      for (i = 0; i < C.M; i++) for (j = i + 1; j < C.M; j++) dmin = Math.min(dmin, Math.hypot(C.re[i] - C.re[j], C.im[i] - C.im[j]));
+      for (i = 0; i < C.M; i++) for (j = i + 1; j < C.M; j++) {
+        if (Math.hypot(C.re[i] - C.re[j], C.im[i] - C.im[j]) > dmin + 1e-9) continue;
+        var x = i ^ j, hd = 0; while (x) { hd += x & 1; x >>= 1; }
+        pairs++; if (hd !== 1) grayOk = false;
+      }
+      check(C.label + ': Gray, all ' + pairs + ' nearest-neighbour pairs differ in exactly one bit', grayOk && pairs >= C.M / 2);
+      var rng = SDR.rng.createRng(81), bits = rng.randomBits(C.k * 2000), s = C.map(bits), y = SDR.cx.add(s, rng.randnComplex(s.re.length, 0.2));
+      var hard = C.demapHard(y), llr = C.demapLlr(y, 0.2), agree = 0;
+      for (i = 0; i < hard.length; i++) if ((llr[i] < 0 ? 1 : 0) === hard[i]) agree++;
+      check(C.label + ': max-log LLR signs equal the hard decisions (noisy points)', agree === hard.length, agree + '/' + hard.length);
+      var lb = C.demapHard(s), same = 0; for (i = 0; i < bits.length; i++) if (lb[i] === bits[i]) same++;
+      check(C.label + ': map → hard demap round trip', same === bits.length);
+      var r = SDR.qpsk.runLink({ modulation: m, noise: false, nBits: 4800, channel: { phaseDeg: 30, cfoRs: 0.01, timingSym: 0.3 } }, SDR.rng.createRng(1));
+      check(C.label + ': noiseless loopback with real sync (CFO 0.01 Rs, 30°, 0.3 symbol) = 0 errors', r.errors === 0 && r.bitsTx.length === 4800,
+        r.errors + ' errors, CFO estimate ' + r.est.cfoRs.toFixed(5) + ' Rs');
+    });
+    // With noise the 16-QAM PLL must not false-lock on the (±3 ± j)/√10 ring during the QPSK lead-in/preamble.
+    ['8psk', '16qam'].forEach(function (m) {
+      var r = SDR.qpsk.runLink({ modulation: m, ebn0Db: 16, nBits: 8000, channel: { phaseDeg: 30, cfoRs: 0.01, timingSym: 0.3 } }, SDR.rng.createRng(2));
+      check(SDR.mapping.constellation(m).label + ', real sync at 16 dB: carrier converges inside the lead-in, 0 errors', r.errors === 0 && r.lock.carrier.convergence < r.cfg.leadSymbols,
+        r.errors + ' errors, carrier convergence at symbol ' + r.lock.carrier.convergence);
+    });
+    // Max-log LLR equals the exact QPSK LLR (2√2·y/N0) for QPSK's own table.
+    var C4 = SDR.mapping.constellation('qpsk'), l1 = new Float64Array(2), y0 = { re: Float64Array.of(0.3), im: Float64Array.of(-0.9) };
+    C4.llrOf(0.3, -0.9, 0.5, l1, 0);
+    var l0 = SDR.mapping.qpskDemapLlr(y0, 0.5);
+    check('max-log LLR of the QPSK table = exact QPSK LLR', Math.abs(l1[0] - l0[0]) < 1e-12 && Math.abs(l1[1] - l0[1]) < 1e-12);
+    approx('16-QAM theory at 10 dB (Cho–Yoon closed form)', SDR.theory.qam16Awgn(10), 1.754e-3, 2e-6);
+    // AWGN BER through the full RRC link (ideal sync), 4 modulations × 3 points, Bonferroni: family-wise 95 % → z for α = 0.05/12.
+    var PTS = { bpsk: [2, 4, 6], qpsk: [2, 4, 6], '8psk': [5, 7, 9], '16qam': [5, 7, 9] }, nTests = 12, z = SDR.theory.normalQuantileUpper(0.05 / 2 / nTests);
+    Object.keys(PTS).forEach(function (m) {
+      PTS[m].forEach(function (eb) {
+        var r = SDR.qpsk.runLink({ modulation: m, ebn0Db: eb, nBits: 60000, sps: 4, rx: IDEAL }, SDR.rng.createRng(11 + eb));
+        var th = SDR.theory.berAwgn(m, eb), ci = SDR.theory.wilsonInterval(r.errors, r.bitsTx.length, z);
+        check(SDR.mapping.constellation(m).label + ' AWGN at ' + eb + ' dB: inside the Bonferroni-corrected interval of theory (z = ' + z.toFixed(2) + ')',
+          th >= ci[0] && th <= ci[1], 'BER ' + r.ber.toExponential(3) + ' (' + r.errors + '/' + r.bitsTx.length + '), CI [' + ci[0].toExponential(2) + ', ' + ci[1].toExponential(2) + '], theory ' + th.toExponential(3));
+      });
+    });
+    // Clipping (8-bit ADC at −2 dB backoff): 16-QAM's outer points are clipped, QPSK's signs survive.
+    function clipBer(m, eb, adc) { return SDR.qpsk.runLink({ modulation: m, ebn0Db: eb, nBits: 100000, sps: 4, channel: adc ? { adc: { bits: 8, backoffDb: -2 } } : {}, rx: IDEAL }, SDR.rng.createRng(3)); }
+    var q0 = clipBer('16qam', 12, false), q1 = clipBer('16qam', 12, true), p0 = clipBer('qpsk', 8, false), p1 = clipBer('qpsk', 8, true);
+    var c0 = SDR.theory.wilsonInterval(q0.errors, q0.bitsTx.length), c1 = SDR.theory.wilsonInterval(q1.errors, q1.bitsTx.length);
+    check('clipping penalty: 16-QAM BER rises > 4× with disjoint 95 % intervals, QPSK < 2×', c1[0] > c0[1] && q1.ber > 4 * q0.ber && p1.ber < 2 * Math.max(p0.ber, 1e-5),
+      '16-QAM 12 dB: ' + q0.ber.toExponential(2) + ' → ' + q1.ber.toExponential(2) + '; QPSK 8 dB: ' + p0.ber.toExponential(2) + ' → ' + p1.ber.toExponential(2));
+  });
+
+  // ---------------- v1.2 B: convolutional code + Viterbi ----------------
+  group('Coding', function () {
+    var Cd = SDR.code, rng = SDR.rng.createRng(91), info = rng.randomBits(8000), cb = Cd.encode(info), i;
+    function errs(a, b) { var e = 0; for (var j = 0; j < b.length; j++) if (a[j] !== b[j]) e++; return e; }
+    function pm(bits) { return Float64Array.from(bits, function (b) { return b ? -1 : 1; }); }
+    check('encoder: rate 1/2 with a 6-bit tail (2·(n + 6) coded bits)', cb.length === 2 * (info.length + 6));
+    var g = Cd.encode(Uint8Array.of(1));
+    // Input 1 then the 6-bit tail: c0 reads 1011011 (= 133₈), c1 reads 1111001 (= 171₈).
+    check('encoder impulse response interleaves the generators 133₈ and 171₈', Array.from(g).join('') === '11011111001011', Array.from(g).join(''));
+    check('noiseless round trip: soft and hard Viterbi decode every bit', errs(Cd.decode(pm(cb), info.length, { soft: true }), info) === 0 && errs(Cd.decode(pm(cb), info.length, { soft: false }), info) === 0);
+    var l2 = pm(cb); for (i = 5; i < l2.length; i += 40) l2[i] = -l2[i];
+    check('hard Viterbi corrects single errors spaced 40 coded bits apart', errs(Cd.decode(l2, info.length, { soft: false }), info) === 0, Math.floor(l2.length / 40) + ' errors injected');
+    var l3 = pm(cb); for (i = 1000; i < 1030; i++) l3[i] = -l3[i];
+    var eBurst = errs(Cd.decode(l3, info.length, { soft: false }), info);
+    var il = Cd.interleave(pm(cb), 30, 40); for (i = 1000; i < 1030; i++) il[i] = -il[i];
+    var eIl = errs(Cd.decode(Cd.deinterleave(il, 30, 40), info.length, { soft: false }), info);
+    check('a 30-bit burst defeats hard decoding unless interleaved (30 × 40 block)', eBurst > 0 && eIl === 0, eBurst + ' errors without, ' + eIl + ' with interleaving');
+    var x = Float64Array.from({ length: 2500 }, function (v, k) { return k; });
+    check('deinterleave(interleave(x)) = x (2 full blocks + a partial one)', errs(Cd.deinterleave(Cd.interleave(x, 30, 40), 30, 40), x) === 0);
+    // Soft vs hard coding gain at BER 1e-4 (symbol-level QPSK, Es/N0 = Eb/N0 + 10·log10(2·½)).
+    function berAt(eb, soft, seed) {
+      var r = SDR.rng.createRng(seed), e = 0, n = 0, N0 = Math.pow(10, -SDR.channel.esn0Db(eb, 2 * Cd.RATE) / 10);
+      while (e < 100 && n < 1e6) {
+        var inf = r.randomBits(20000), s = SDR.mapping.qpskMap(Cd.encode(inf)), y = SDR.cx.add(s, r.randnComplex(s.re.length, N0));
+        e += errs(Cd.decode(SDR.mapping.qpskDemapLlr(y, N0), inf.length, { soft: soft }), inf); n += inf.length;
+      }
+      return Math.max(e, 0.5) / n;
+    }
+    function at1e4(e1, e2, soft) {   // log-linear interpolation of Eb/N0 at BER 1e-4
+      var b1 = Math.log10(berAt(e1, soft, 7)), b2 = Math.log10(berAt(e2, soft, 8));
+      return e1 + (-4 - b1) * (e2 - e1) / (b2 - b1);
+    }
+    var eSoft = at1e4(3, 4, true), eHard = at1e4(5, 6, false), gain = eHard - eSoft;
+    check('soft beats hard by ≈ 2 dB at BER 1e-4 (2 ± 0.7 dB)', Math.abs(gain - 2) <= 0.7,
+      'soft ' + eSoft.toFixed(2) + ' dB, hard ' + eHard.toFixed(2) + ' dB → ' + gain.toFixed(2) + ' dB');
+    // Through the full link: noiseless with real sync, the Es/N0 convention, and BER at 5 dB.
+    var nl = SDR.qpsk.runLink({ noise: false, nBits: 5000, coding: { mode: 'soft', interleave: { rows: 64, cols: 32 } }, channel: { phaseDeg: 30, cfoRs: 0.01, timingSym: 0.3 } }, SDR.rng.createRng(1));
+    check('coded link (soft, interleaved), real sync, noiseless: 0 errors', nl.errors === 0 && nl.bitsTx.length === 5000, nl.errors + ' errors');
+    var r5 = SDR.qpsk.runLink({ ebn0Db: 5, sps: 4, nBits: 100000, coding: { mode: 'soft' }, rx: IDEAL }, SDR.rng.createRng(5));
+    var c5 = SDR.theory.wilsonInterval(r5.errors, r5.bitsTx.length), raw = SDR.theory.wilsonInterval(r5.coding.rawErrors, r5.coding.codedBits), thRaw = SDR.theory.qpskAwgn(5 - 10 * Math.log10(2));
+    check('Eb counts information bits: raw channel BER at 5 dB = uncoded QPSK at 5 − 3.01 dB', thRaw >= raw[0] && thRaw <= raw[1],
+      'raw ' + r5.coding.rawBer.toExponential(3) + ', theory ' + thRaw.toExponential(3));
+    check('soft-decoded BER at Eb/N0 = 5 dB is below 1e-4 (upper 95 % bound)', c5[1] < 1e-4, r5.errors + '/' + r5.bitsTx.length + ', upper ' + c5[1].toExponential(2));
+  });
+
   // ---------------- Phase 4: streaming link, channel model, equalizers ----------------
   group('Streaming link', function () {
     var cfgs = [['default, 10 dB', { ebn0Db: 10, span: 10 }],
@@ -749,7 +848,12 @@
     p1.textContent = '12.3 dB'; MO.roll(p1, '35.9 dB');
     p2.textContent = '1.20e-5'; MO.roll(p2, '3.87e-6');
     MO.countUp(p3, 0.1, { decimals: 2 });
-    return new Promise(function (res) { setTimeout(res, 900); }).then(function () {
+    // Rolls are frame-driven: poll (up to 3 s) rather than sleep a fixed time, since the first frames can arrive late
+    // after the long synchronous test groups above.
+    return new Promise(function (res) {
+      var t0 = Date.now();
+      (function poll() { if ((p1.textContent === '35.9 dB' && p2.textContent === '3.87e-6' && p3.textContent === '0.10') || Date.now() - t0 > 3000) res(); else setTimeout(poll, 100); })();
+    }).then(function () {
       check('count-up: readout ends at the exact value (35.9 dB)', p1.textContent === '35.9 dB', p1.textContent);
       check('count-up: exponent readout ends exact (3.87e-6)', p2.textContent === '3.87e-6', p2.textContent);
       check('count-up: stat ends exact (0.10)', p3.textContent === '0.10', p3.textContent);

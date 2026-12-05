@@ -53,6 +53,13 @@
     { name: 'Pilot spacing vs Doppler', note: 'Pilot-aided tracking holds until the spacing approaches the coherence time (≈ 0.4/fd·Ts symbols); faster fading lifts the curve sooner.',
       curves: function () { return [1e-3, 3e-3, 1e-2].map(function (fd) { return curve({ name: 'fd·Ts = ' + fd, state: st({ ebn0: 20, fadeOn: true, fadeModel: 'rayleigh', fadeMode: 'jakes', fdTs: fd, carrierMode: 'pilot', pilotEvery: 8 }),
         param: 'pilotEvery', values: '4, 6, 8, 12, 16, 24, 32, 48, 64', stop: { minErrors: 100, maxBits: 1e6, maxSecondsPerPoint: 20 } }); }); } },
+    { name: 'Modulation comparison', note: 'Same Eb/N0 axis: BPSK and QPSK overlap (same BER per bit, QPSK twice the bits); 8-PSK sits ≈ 3.3 dB and 16-QAM ≈ 3.8 dB to the right at 1e-4.',
+      curves: function () { return [['bpsk', 'BPSK', '0:1:10'], ['qpsk', 'QPSK', '0:1:10'], ['8psk', '8-PSK', '2:1:14'], ['16qam', '16-QAM', '2:1:14']].map(function (m) {
+        return curve({ name: m[1], state: st({ mod: m[0] }), values: m[2], stop: { minErrors: 100, maxBits: 2e6, maxSecondsPerPoint: 20 } }); }); } },
+    { name: 'Clipping: QPSK vs 16-QAM', note: 'An 8-bit ADC swept from 4 dB above to 8 dB below a full-scale sine: QPSK (8 dB) only needs signs and stays flat; 16-QAM (12 dB) loses its outer points to clipping: its BER rises 8× at −2 dB and 55× at −4 dB.',
+      curves: function () { return [['qpsk', 'QPSK at 8 dB', 8], ['16qam', '16-QAM at 12 dB', 12]].map(function (m) {
+        return curve({ name: m[1], state: st({ mod: m[0], ebn0: m[2], adcOn: true, adcBits: 8, adcBackoff: 6 }), param: 'channel.adc.backoffDb', values: '-4:1:8',
+          stop: { minErrors: 100, maxBits: 1e6, maxSecondsPerPoint: 20 } }); }); } },
     { name: 'Coherent vs differential', note: 'Differential encoding doubles the BER (each symbol error hits two decisions): a small horizontal shift, ≈ 0.3–0.5 dB.',
       curves: function () { return [curve({ name: 'Coherent', values: '0:1:9' }), curve({ name: 'Differential', state: st({ diff: true }), values: '0:1:9' })]; } }
   ];

@@ -177,11 +177,14 @@
   }
 
   // ---------- theory ----------
+  // BPSK and QPSK share every per-bit closed form below; 8-PSK and 16-QAM have AWGN theory only (SDR.theory.berAwgn).
   // Which closed form fits a config: fading → Rayleigh/Rician (ideal CSI); carrier off + phase → static
   // phase error; differential → DE-QPSK; otherwise AWGN. ('none' when the channel has no noise.)
   function theoryKind(cfg) {
     var ch = cfg.channel || {};
     if (cfg.noise === false) return 'none';
+    var mod = cfg.modulation || 'qpsk', perBitQpsk = mod === 'qpsk' || mod === 'bpsk';
+    if (!perBitQpsk) return ch.fading || ch.multipath || (cfg.rx && cfg.rx.carrier === 'off' && ch.phaseDeg) ? 'none' : 'awgn';   // AWGN theory only
     if (ch.fading) return ch.fading.model === 'rician' ? 'rician' : 'rayleigh';
     if (cfg.rx && cfg.rx.carrier === 'off' && ch.phaseDeg) return 'phase';
     if (cfg.diff) return 'diff';
@@ -194,7 +197,7 @@
       case 'rician': return T.qpskRician(eb, ch.fading ? ch.fading.kDb : 10);
       case 'phase': return T.qpskPhaseError(eb, ((ch.phaseDeg || 0) * Math.PI) / 180);
       case 'diff': return T.dqpskAwgn(eb);
-      case 'awgn': return T.qpskAwgn(eb);
+      case 'awgn': return T.berAwgn(cfg.modulation || 'qpsk', eb);
       default: return NaN;
     }
   }
