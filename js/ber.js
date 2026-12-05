@@ -28,6 +28,7 @@
     'channel.timingSym': { label: 'Timing offset (symbols)', alias: 'timingSym' },
     'rx.eqMu': { label: 'Equalizer step μ', log: true, alias: 'eq.mu' },
     'rx.eqTaps': { label: 'Equalizer taps', alias: 'eq.taps' },
+    'rx.fixed.word': { label: 'Fixed-point word length (bits)', alias: 'fixed.word' },
     'rolloff': { label: 'RRC roll-off β' },
     'sps': { label: 'Samples per symbol' }
   };
@@ -162,6 +163,16 @@
       if ((a - lt) * (b - lt) <= 0 && a !== b) return pts[i - 1].value + ((lt - a) / (b - a)) * (pts[i].value - pts[i - 1].value);
     }
     return NaN;
+  }
+  // Fixed-point word-length sweep: each point's BER → the QPSK Eb/N0 that gives it in theory; the point with the
+  // longest word is the floating-point reference (16+ bits match floating point; see tests). Returns the smallest
+  // word whose equivalent Eb/N0 is within tolDb of the reference and every longer word too, or NaN.
+  function smallestWordWithin(results, tolDb) {
+    var pts = results.filter(function (r) { return r && !r.skipped && r.errors > 0; }).sort(function (a, b) { return a.value - b.value; });
+    if (pts.length < 2) return NaN;
+    var ref = SDR.theory.qpskEbn0ForBer(pts[pts.length - 1].ber), best = NaN;
+    for (var i = pts.length - 1; i >= 0; i--) { if (ref - SDR.theory.qpskEbn0ForBer(pts[i].ber) <= tolDb) best = pts[i].value; else break; }
+    return best;
   }
   // Implementation loss = required(sim) − required(theory), both found by the same interpolation.
   function implementationLoss(sim, theory, target) { return requiredEbN0(sim, target) - requiredEbN0(theory, target); }
@@ -361,7 +372,7 @@
     getPath: getPath, setPath: setPath, clone: clone, parseValues: parseValues, deriveSeed: deriveSeed,
     pointTask: pointTask, runPointSync: runPointSync, pointCfg: pointCfg, sweepTask: sweepTask, belowFloor: belowFloor, floorRecord: floorRecord,
     requiredEbN0: requiredEbN0, implementationLoss: implementationLoss, diversitySlope: diversitySlope,
-    theoryKind: theoryKind, theoryBer: theoryBer, theoryCurve: theoryCurve,
+    theoryKind: theoryKind, theoryBer: theoryBer, theoryCurve: theoryCurve, smallestWordWithin: smallestWordWithin,
     CSV_COLUMNS: CSV_COLUMNS, toCSV: toCSV, toJSON: toJSON, fromJSON: fromJSON, createLibrary: createLibrary,
     canUseWorkers: canUseWorkers, createPool: createPool, estimateRemaining: estimateRemaining,
     analogPoint: analogPoint, analogTheory: analogTheory

@@ -27,6 +27,17 @@
 - Tests: the frame-driven motion group now runs after every other async group (a main-thread sweep starved its
   animation frames when the machine was busy).
 
+### Fixed-point receiver
+- `SDR.fixed` (js/digital/fixed.js): bit-true Q-format helpers (round or truncate, saturate or wrap), a streaming
+  fixed-point complex FIR (exact accumulation, one requantization) and an integer cubic Farrow interpolator.
+- `rx.fixed`: the matched filter (taps and data), the CFO mixer output, the Farrow interpolator (μ quantized) and the
+  PLL (NCO phase and frequency registers, output) run in fixed point. Each block reports its SQNR against the same
+  block in floating point, and the NCO its rms phase quantization; a too-short NCO shows its dead zone. The
+  equalizer and channel estimators stay floating point.
+- Digital link page: a "Fixed point" section (data and tap word / fraction bits, NCO bits, rounding, overflow) and an
+  SQNR readout. BER: a "Fixed-point word length" sweep parameter (every word at once) and the preset "BER vs word
+  length", whose summary reports the shortest word within 0.1 dB of the 24-bit point.
+
 ## 1.1.0 — Design and motion
 
 - New "instrument panel" design: dark-first with a matching light theme, one accent (scope cyan) plus lock / warning /

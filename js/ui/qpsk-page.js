@@ -17,7 +17,7 @@
     readouts: [['ber', 'BER (errors / bits)'], ['theory', 'Theory BER'], ['evm', 'EVM'], ['esn0', 'Es/N0 from EVM / true'],
       ['cfo', 'CFO est / true (Rs)'], ['phase', 'Phase est / true'], ['timing', 'Timing est / true (sym)'], ['lock', 'Lock (timing, carrier)'],
       ['conv', 'Convergence (symbols)'], ['fade', 'Fading: min |h| / time < −10 dB'], ['eqr', 'Equalizer MSE / convergence'],
-      ['iqr', 'IRR before → after'], ['adcr', 'ADC SQNR / clip rate'], ['pil', 'Pilot overhead / frame efficiency'], ['codr', 'Coding: channel BER → decoded']]
+      ['iqr', 'IRR before → after'], ['adcr', 'ADC SQNR / clip rate'], ['pil', 'Pilot overhead / frame efficiency'], ['codr', 'Coding: channel BER → decoded'], ['fxr', 'Fixed point SQNR: MF / interp. / PLL out · NCO rms']]
   });
   var lv = page.live, commit = page.commit;
   var Q = SDR.qpskControls.create({ onInput: lv.input, onChange: commit }), c = Q.c, cfgFrom = SDR.qpskControls.cfgFrom;
@@ -66,6 +66,7 @@
     page.section('ADC', c.adcOn, [c.adcBits, c.adcBackoff])
   ];
   page.group('Receiver', [c.cfoMode, c.timingMode, c.eq, c.eqTaps, c.eqMain, c.eqMu, c.eqFrac, c.carrierMode, c.pilotEvery, c.frameMode, c.tBnT, c.cBnT, c.zeta]);
+  secs.push(page.section('Fixed point', c.fxOn, [c.fxDataW, c.fxDataF, c.fxTapW, c.fxTapF, c.fxPhaseW, c.fxRound, c.fxOverflow]));
 
   function sync(s) {
     Q.sync(s);
@@ -347,6 +348,8 @@
       iqr: ch.iq ? ch.iq.irrBeforeDb.toFixed(1) + ' → ' + ch.iq.irrAfterDb.toFixed(1) + ' dB' : '–',
       adcr: ch.adc ? ch.adc.sqnrDb.toFixed(1) + ' dB / ' + fmtPct(ch.adc.clipRate) : '–',
       pil: r.pilots.count ? fmtPct(r.pilots.overhead) + ' / ' + fmtPct(r.pilots.efficiency) : 'no pilots / ' + fmtPct(r.pilots.efficiency),
+      fxr: r.fixed ? [r.fixed.mfSqnrDb, r.fixed.interpSqnrDb, r.fixed.pllOutSqnrDb].map(function (v) { return isFinite(v) ? v.toFixed(1) : v > 0 ? '∞' : '–'; }).join(' / ') +
+        ' dB · ' + (isFinite(r.fixed.ncoPhaseRmsDeg) ? r.fixed.ncoPhaseRmsDeg.toPrecision(2) + '°' : '–') : '–',
       codr: r.coding ? r.coding.rawBer.toExponential(2) + ' → ' + (r.errors ? r.ber.toExponential(2) : '0') + (r.coding.interleave ? ' (interleaved)' : '') : '–'
     });
     page.setExplain(status(s, r, th, fs));
@@ -375,6 +378,7 @@
     if (s.carrierMode === 'off' && Math.abs(s.phase) > 0.5) return 'Carrier recovery off: the constellation stays rotated by the channel phase, and BER follows the static-phase-error curve.';
     if (!s.noise) return r.errors ? r.errors + ' errors without noise: residual offsets or ISI are breaking decisions.' : 'No noise: locked and error-free.';
     var ci = SDR.theory.wilsonInterval(r.errors, n);
+    if (r.fixed && s.carrierMode === 'real' && !(r.fixed.pllOutSqnrDb < Infinity)) return 'NCO dead zone: with ' + r.fixed.formats.phaseW + ' phase bits every PLL update is smaller than half an LSB, so the phase never moves. Add NCO bits.';
     if (!isFinite(th)) return 'Locked. No closed-form BER for this modulation on this channel; compare runs on the BER page.';
     if (th >= ci[0] && th <= ci[1]) return 'Locked, BER matches theory' + theoryLabel(s) + ' (theory inside the 95% interval of this frame).';
     if (r.ber > th) return 'Locked, but BER is ' + (r.ber / th).toFixed(1) + '× theory' + theoryLabel(s) + ': implementation loss from loop jitter, channel estimation or residual offsets.';

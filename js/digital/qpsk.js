@@ -55,9 +55,11 @@
   function fixedOf(rx) {
     var f = rx && rx.fixed;
     if (!f) return null;
-    var w = f.word || 16, dW = f.dataW || w, tW = f.tapW || w;
-    return { data: { W: dW, F: f.dataF !== undefined ? f.dataF : dW - 3 }, taps: { W: tW, F: f.tapF !== undefined ? f.tapF : tW - 1 },
-      phaseW: f.phaseW || w, muBits: f.muBits || Math.max(2, dW - 2), o: { rounding: f.rounding || 'round', overflow: f.overflow || 'sat' } };
+    // `word` (the BER sweep's "rx.fixed.word") wins over explicit fields, so a sweep can move every word length at once.
+    var w = f.word || 16, dW = f.word || f.dataW || w, tW = f.word || f.tapW || w;
+    return { data: { W: dW, F: !f.word && f.dataF !== undefined ? f.dataF : dW - 3 }, taps: { W: tW, F: !f.word && f.tapF !== undefined ? f.tapF : tW - 1 },
+      phaseW: f.word || f.phaseW || w, muBits: f.word ? Math.max(2, dW - 2) : f.muBits || Math.max(2, dW - 2),
+      o: { rounding: f.rounding || 'round', overflow: f.overflow || 'sat' } };
   }
   function constellationOf(cfg) { return SDR.mapping.constellation(cfg.modulation || 'qpsk'); }
   // Bits per channel symbol for the Eb/N0 → Es/N0 conversion (SDR.channel.esn0Db): k = log2(M).

@@ -71,3 +71,22 @@ Decisions:
 
 Measured (BER engine, ideal sync, QPSK, ≥ 150 errors per point): required Eb/N0 at 1e-4 uncoded 8.42 dB,
 hard 5.66 dB, soft 3.58 dB → coding gain 2.76 / 4.84 dB, soft − hard 2.08 dB.
+
+### User request mid-run (02:15 UTC): test in Brave, keep memory under 70 %
+
+- All browser runs from here use headless Brave (`CHROME=…/brave.exe`); one browser at a time, memory checked before
+  and after (33–34 % of 31 GB so far). Preference saved to Claude memory and claude-mem.
+- A+B re-verified in Brave: PASS 281/281, every page loads.
+
+### Feature C: fixed-point receiver — done
+
+Decisions:
+- `word` W sets data Q(W, W−3) (range ±4; ±2 clipped noisy MF peaks and capped MF SQNR at 55 dB), taps Q(W, W−1),
+  a W-bit NCO and W−2 bits of μ. Explicit UI fields are used when no `word` is given; a sweep's `word` wins.
+- The NCO dead zone (6-bit accumulator: θ never moves) is kept as a real finite-word effect, named in the status line.
+- The equalizer and channel estimators stay floating point (noted in README limitations).
+- "Smallest word within 0.1 dB" compares each point's equivalent Eb/N0 (QPSK theory inverse) with the 24-bit point.
+- README had a duplicate Rayleigh row in the verified table (same numbers, other wording) that I did not write;
+  removed the duplicate, kept the more detailed row.
+Measured (BER engine, 7 dB, real sync, ≥ 300 errors/point): 4: 6.2 dB, 5: 2.0, 6: 0.80, 7: 0.33, 8: 0.18, 9: 0.02 dB
+→ 9 bits (±1, the per-point resolution is ~±0.1 dB). Tests 281 → 292 (Brave). Impeccable static: 0 findings.

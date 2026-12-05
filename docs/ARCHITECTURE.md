@@ -27,6 +27,7 @@ js/
     sync.js      SDR.sync     PLL, DD detectors, loop gains, Gardner + Farrow timing loop, M-th-power CFO, lock detection
     equalizer.js SDR.eq       NLMS (T, T/2), CMA, zero-forcing
     coding.js    SDR.code     K = 7 rate-½ convolutional code, streaming Viterbi (hard / soft), block interleaver
+    fixed.js     SDR.fixed    bit-true Q-format helpers, fixed-point FIR and Farrow (the fixed-point receiver)
     qpsk.js      SDR.qpsk     frame builder, streaming link createLink → step / finish (any cfg.modulation)
   ber.js         SDR.ber      Monte Carlo sweep engine, stop rules, seeds, worker pool
   ber-worker.js               classic Web Worker running one sweep point (http(s) only)
@@ -159,7 +160,7 @@ equalizer can train on the known preamble.
 
 ## Tests and CI
 
-`tests.html` runs `js/tests.js` in the browser (281 checks) and writes `PASS n/n` into `<pre id="ci-result">`.
+`tests.html` runs `js/tests.js` in the browser (292 checks) and writes `PASS n/n` into `<pre id="ci-result">`.
 `.github/workflows/tests.yml` serves the folder with `python3 -m http.server`, then `ci/run-browser-tests.mjs`
 drives the preinstalled headless Chrome over the DevTools protocol: it waits for `PASS`, then loads every page and
 fails on any uncaught exception, console error, or the `data-error` attribute the error banner sets.

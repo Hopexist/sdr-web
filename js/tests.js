@@ -639,6 +639,43 @@
     check('soft-decoded BER at Eb/N0 = 5 dB is below 1e-4 (upper 95 % bound)', c5[1] < 1e-4, r5.errors + '/' + r5.bitsTx.length + ', upper ' + c5[1].toExponential(2));
   });
 
+  // ---------------- v1.2 C: fixed-point receiver ----------------
+  group('Fixed point', function () {
+    var FX = SDR.fixed, q84 = { W: 8, F: 4 }, T = { rounding: 'trunc' }, Wr = { overflow: 'wrap' };
+    // Hand-computed: 1.03·16 = 16.48 → 16; −16.48 → −16 (round half up) or −17 (floor); 9·16 = 144 → 127 (saturate)
+    // or 144 − 256 = −112 (wrap); −144 → −128.
+    check('quantize Q8.4: 1.03 → 16, −1.03 → −16 (round) / −17 (truncate)', FX.quantize(1.03, q84) === 16 && FX.quantize(-1.03, q84) === -16 && FX.quantize(-1.03, q84, T) === -17);
+    check('quantize Q8.4 overflow: 9 → 127 saturated, −112 wrapped; −9 → −128', FX.quantize(9, q84) === 127 && FX.quantize(9, q84, Wr) === -112 && FX.quantize(-9, q84) === -128);
+    check('shift by 2: 13 → 3, −13 → −3 (round), −13 → −4 (truncate), 10 → 3 (half up)', FX.shift(13, 2) === 3 && FX.shift(-13, 2) === -3 && FX.shift(-13, 2, T) === -4 && FX.shift(10, 2) === 3);
+    check('requant 100 (6 fraction bits) to Q8.4 = 25; toReal(25, Q8.4) = 1.5625', FX.requant(100, 6, q84) === 25 && FX.toReal(25, q84) === 1.5625);
+    var ramp = { re: Float64Array.from([0, 0.25, 0.5, 0.75, 1, 1.25]), im: new Float64Array(6) }, o = { re: 0, im: 0 };
+    FX.farrow(ramp, 2, o, { W: 12, F: 8 }, 8);
+    var at2 = o.re; FX.farrow(ramp, 2.5, o, { W: 12, F: 8 }, 8);
+    check('fixed Farrow: μ = 0 returns the sample, μ = ½ on a ramp returns the exact midpoint', at2 === 0.5 && o.re === 0.625, at2 + ', ' + o.re);
+    var taps = SDR.filters.rrcTaps(0.35, 8, 12).taps, tf = { W: 10, F: 9 }, fir = FX.createFir(taps, tf, { W: 16, F: 13 }, { W: 16, F: 13 });
+    var imp = { re: new Float64Array(taps.length), im: new Float64Array(taps.length) }; imp.re[0] = 1;
+    var y = fir.process(imp), same = true;
+    for (var i = 0; i < taps.length; i++) if (y.re[i] !== FX.toReal(FX.quantize(taps[i], tf), tf)) same = false;
+    check('fixed FIR impulse response = the quantized taps (exact)', same);
+    var f24 = FX.createFir(taps, { W: 24, F: 23 }, { W: 24, F: 21 }, { W: 24, F: 21 }), rng = SDR.rng.createRng(3);
+    f24.process(rng.randnComplex(4000, 0.2));
+    check('24-bit fixed FIR: SQNR vs floating point > 120 dB', f24.stats().sqnrDb > 120, f24.stats().sqnrDb.toFixed(1) + ' dB');
+    var p6 = SDR.sync.createPll({ gains: SDR.sync.loopGains(0.02, 0.707, 1), phaseBits: 6 }), p16 = SDR.sync.createPll({ gains: SDR.sync.loopGains(0.02, 0.707, 1), phaseBits: 16 });
+    for (i = 0; i < 300; i++) { p6.step(Math.cos(0.5), Math.sin(0.5)); p16.step(Math.cos(0.5), Math.sin(0.5)); }
+    check('NCO dead zone: a 6-bit phase accumulator never moves, a 16-bit one locks to 0.5 rad', p6.state.theta === 0 && Math.abs(p16.state.theta - 0.5) < 0.01,
+      '6-bit θ = ' + p6.state.theta + ', 16-bit θ = ' + p16.state.theta.toFixed(4));
+    var CH = { phaseDeg: 30, cfoRs: 0.01, timingSym: 0.3 };
+    var nl = SDR.qpsk.runLink({ noise: false, nBits: 4000, channel: CH, rx: { fixed: { word: 12 } } }, SDR.rng.createRng(1));
+    check('12-bit fixed-point receiver, real sync, noiseless: 0 errors', nl.errors === 0, nl.errors + ' errors');
+    function fxBer(word, bits) { return SDR.qpsk.runLink({ ebn0Db: 7, sps: 4, nBits: bits, channel: CH, rx: word ? { fixed: { word: word } } : {} }, SDR.rng.createRng(3)); }
+    var fl = fxBer(0, 100000), f16 = fxBer(16, 100000), ci = SDR.theory.wilsonInterval(fl.errors, fl.bitsTx.length);
+    check('16-bit fixed point: BER inside the 95 % interval of floating point (7 dB, real sync)', f16.ber >= ci[0] && f16.ber <= ci[1],
+      'fixed ' + f16.ber.toExponential(3) + ', float ' + fl.ber.toExponential(3) + ' [' + ci[0].toExponential(2) + ', ' + ci[1].toExponential(2) + ']');
+    var b5 = fxBer(5, 40000).ber, b6 = fxBer(6, 40000).ber, b7 = fxBer(7, 40000).ber;
+    check('short words degrade visibly and monotonically: BER(5) > BER(6) > BER(7), BER(5) > 3× float', b5 > b6 && b6 > b7 && b5 > 3 * fl.ber,
+      '5: ' + b5.toExponential(2) + ', 6: ' + b6.toExponential(2) + ', 7: ' + b7.toExponential(2) + ', float ' + fl.ber.toExponential(2));
+  });
+
   // ---------------- Phase 4: streaming link, channel model, equalizers ----------------
   group('Streaming link', function () {
     var cfgs = [['default, 10 dB', { ebn0Db: 10, span: 10 }],

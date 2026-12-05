@@ -71,6 +71,9 @@
         curve({ name: 'Soft, no interleaver', state: st(Object.assign({ code: 'soft' }, f)), values: '0:2:20', stop: { minErrors: 100, maxBits: 1e6, maxSecondsPerPoint: 20 } }),
         curve({ name: 'Hard + interleaver', state: st(Object.assign({ code: 'hard', ilOn: true, ilRows: 64, ilCols: 32 }, f)), values: '0:2:20', stop: { minErrors: 100, maxBits: 1e6, maxSecondsPerPoint: 20 } }),
         curve({ name: 'Soft + interleaver', state: st(Object.assign({ code: 'soft', ilOn: true, ilRows: 64, ilCols: 32 }, f)), values: '0:1:14', stop: { minErrors: 100, maxBits: 1e6, maxSecondsPerPoint: 20 } })]; } },
+    { name: 'BER vs word length', note: 'Real sync, 7 dB, every word length set at once (data, taps, NCO). The summary reports the shortest word within 0.1 dB of the 24-bit (floating-point) point; below it the SQNR and the NCO dead zone take over.',
+      curves: function () { return [curve({ name: 'Fixed point, real sync', state: st({ ebn0: 7, phase: 30, cfo: 0.01, timing: 0.3, cfoMode: 'real', timingMode: 'real', carrierMode: 'real', frameMode: 'real', fxOn: true }),
+        param: 'rx.fixed.word', values: '4, 5, 6, 7, 8, 9, 10, 12, 16, 24', stop: { minErrors: 300, maxBits: 1e6, maxSecondsPerPoint: 30 } })]; } },
     { name: 'Coherent vs differential', note: 'Differential encoding doubles the BER (each symbol error hits two decisions): a small horizontal shift, ≈ 0.3–0.5 dB.',
       curves: function () { return [curve({ name: 'Coherent', values: '0:1:9' }), curve({ name: 'Differential', state: st({ diff: true }), values: '0:1:9' })]; } }
   ];
@@ -320,14 +323,14 @@
   function renderTables() {
     // Summary
     sumTable.textContent = '';
-    var h = el('tr'); ['Curve', 'Theory', 'Loss @1e-3', 'Loss @1e-4', 'Diversity slope', 'Total bits', 'Total time'].forEach(function (t) { h.appendChild(el('th', '', t)); });
+    var h = el('tr'); ['Curve', 'Theory', 'Loss @1e-3', 'Loss @1e-4', 'Diversity slope', 'Word ≤ 0.1 dB', 'Total bits', 'Total time'].forEach(function (t) { h.appendChild(el('th', '', t)); });
     sumTable.appendChild(h);
     curves.forEach(function (c) {
       var th = theoryOf(c), eb = B.resolveParam(c.param) === 'ebn0Db', tr = el('tr');
       var tb = 0, ts = 0; c.results.forEach(function (r) { tb += r.bits; ts += r.seconds; });
       var loss = function (t) { var v = eb && th ? B.implementationLoss(c.results, th.pts, t) : NaN; return isFinite(v) ? v.toFixed(2) + ' dB' : '–'; };
-      var slope = eb ? B.diversitySlope(c.results) : NaN;
-      [c.name, th ? th.kind : '–', loss(1e-3), loss(1e-4), isFinite(slope) ? slope.toFixed(2) : '–', tb.toLocaleString(), fmtS(ts)].forEach(function (v, i) {
+      var slope = eb ? B.diversitySlope(c.results) : NaN, word = B.resolveParam(c.param) === 'rx.fixed.word' ? B.smallestWordWithin(c.results, 0.1) : NaN;
+      [c.name, th ? th.kind : '–', loss(1e-3), loss(1e-4), isFinite(slope) ? slope.toFixed(2) : '–', isFinite(word) ? word + ' bits' : '–', tb.toLocaleString(), fmtS(ts)].forEach(function (v, i) {
         var td = el('td', i ? 'num' : '', v); if (!i) td.style.borderLeft = '4px solid ' + c.color; tr.appendChild(td);
       });
       sumTable.appendChild(tr);

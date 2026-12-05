@@ -7,7 +7,7 @@
   'use strict';
   var SDR = (window.SDR = window.SDR || {});
   var ui = SDR.ui;
-  var DEFAULTS = { mod: 'qpsk', code: 'off', ilOn: false, ilRows: 64, ilCols: 32, ebn0: 10, sps: 8, rolloff: 0.35, spanAuto: true, span: 16, nbits: 4000, diff: false, input: 'random', text: 'Hello, world!',
+  var DEFAULTS = { fxOn: false, fxDataW: 12, fxDataF: 9, fxTapW: 10, fxTapF: 9, fxPhaseW: 12, fxRound: 'round', fxOverflow: 'sat', mod: 'qpsk', code: 'off', ilOn: false, ilRows: 64, ilCols: 32, ebn0: 10, sps: 8, rolloff: 0.35, spanAuto: true, span: 16, nbits: 4000, diff: false, input: 'random', text: 'Hello, world!',
     noise: true, phase: 30, cfo: 0.01, timing: 0.3, drift: 0,
     fadeOn: false, fadeModel: 'rayleigh', fadeMode: 'jakes', fadeBlock: 64, fdTs: 0.001, kDb: 10,
     mpOn: false, mpPreset: 'mild', mpSpacing: 1, mpRms: 1, mpFade: false,
@@ -77,6 +77,15 @@
       adcOn: tog('adcOn', 'on', 'AGC, clipping and N-bit quantization of I and Q'),
       adcBits: slider({ key: 'adcBits', label: 'Bits', min: 2, max: 16, step: 1, value: DEFAULTS.adcBits, title: 'SQNR ≈ 6.02·N + 1.76 − backoff dB' }),
       adcBackoff: slider({ key: 'adcBackoff', label: 'Backoff', min: 0, max: 30, step: 0.5, unit: 'dB', value: DEFAULTS.adcBackoff, title: 'Below a full-scale sine; too little backoff clips the peaks' }),
+      // fixed point
+      fxOn: tog('fxOn', 'on', 'Bit-true fixed-point receiver: matched filter, CFO mixer, Farrow interpolator and PLL in integers'),
+      fxDataW: slider({ key: 'fxDataW', label: 'Data word (total bits)', min: 4, max: 24, step: 1, value: DEFAULTS.fxDataW, title: 'Samples through the matched filter, mixer, interpolator and PLL output (sign included)' }),
+      fxDataF: slider({ key: 'fxDataF', label: 'Data fraction bits', min: 1, max: 23, step: 1, value: DEFAULTS.fxDataF, title: 'LSB = 2^−F; the range is ±2^(W−1−F)' }),
+      fxTapW: slider({ key: 'fxTapW', label: 'Tap word (total bits)', min: 3, max: 24, step: 1, value: DEFAULTS.fxTapW, title: 'Matched-filter coefficients' }),
+      fxTapF: slider({ key: 'fxTapF', label: 'Tap fraction bits', min: 1, max: 24, step: 1, value: DEFAULTS.fxTapF, title: 'RRC taps are below 0.5, so W − 1 fraction bits use the whole word' }),
+      fxPhaseW: slider({ key: 'fxPhaseW', label: 'NCO phase accumulator bits', min: 4, max: 32, step: 1, value: DEFAULTS.fxPhaseW, title: 'PLL phase and frequency registers in units of 2π/2^bits; too few and small updates vanish (dead zone)' }),
+      fxRound: sel('fxRound', 'Rounding', [{ value: 'round', label: 'Round to nearest' }, { value: 'trunc', label: 'Truncate (floor)' }], 'Truncation is cheaper but biases every value down by half an LSB'),
+      fxOverflow: sel('fxOverflow', 'Overflow', [{ value: 'sat', label: 'Saturate' }, { value: 'wrap', label: 'Wrap (two\'s complement)' }], 'What happens past the largest value: clamp, or wrap to the other end'),
       // receiver
       cfoMode: mode('cfoMode', 'Coarse CFO', 'Real: 4th-power FFT estimate. Ideal: uses the true offset.'),
       timingMode: mode('timingMode', 'Timing recovery', 'Real: Gardner loop + cubic Farrow interpolator. Ideal: samples at the true instants.'),
@@ -107,7 +116,8 @@
         ['Phase noise', c.pnOn, [c.pnLw]],
         ['IQ imbalance', c.iqOn, [c.iqEps, c.iqPhi, c.iqCorrect]],
         ['DC offset', c.dcOn, [c.dcRel, c.dcAng, c.dcBlockOn, c.dcPole]],
-        ['ADC', c.adcOn, [c.adcBits, c.adcBackoff]]],
+        ['ADC', c.adcOn, [c.adcBits, c.adcBackoff]],
+        ['Fixed point', c.fxOn, [c.fxDataW, c.fxDataF, c.fxTapW, c.fxTapF, c.fxPhaseW, c.fxRound, c.fxOverflow]]],
       sync: function (s) {
         c.nbits.setDisabled(s.input === 'text');
         c.diff.el.hidden = (s.mod || 'qpsk') !== 'qpsk';
@@ -147,7 +157,9 @@
       },
       rx: { cfo: s.cfoMode, timing: s.timingMode, carrier: s.carrierMode, frame: s.frameMode, timingBnT: s.tBnT, carrierBnT: s.cBnT, zeta: s.zeta,
         eq: s.eq, eqTaps: Math.round(s.eqTaps), eqMain: Math.round(s.eqMain), eqMu: s.eqMu, eqFractional: s.eqFrac,
-        dcBlock: s.dcOn && s.dcBlockOn ? s.dcPole : 0, iqCorrect: s.iqOn && s.iqCorrect }
+        dcBlock: s.dcOn && s.dcBlockOn ? s.dcPole : 0, iqCorrect: s.iqOn && s.iqCorrect,
+        fixed: s.fxOn ? { dataW: Math.round(s.fxDataW), dataF: Math.min(Math.round(s.fxDataF), Math.round(s.fxDataW) - 1), tapW: Math.round(s.fxTapW),
+          tapF: Math.round(s.fxTapF), phaseW: Math.round(s.fxPhaseW), rounding: s.fxRound, overflow: s.fxOverflow } : null }
     };
   }
 
