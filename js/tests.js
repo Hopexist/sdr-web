@@ -692,10 +692,29 @@
     check('noiseless channel estimate: |Ĥ| matches the true |H| on every data subcarrier (< 0.01)', worst < 0.01, 'max error ' + worst.toExponential(2));
     var short = run({ noise: false, channel: { multipath: { taps: sev } }, ofdm: { cp: 1 } });
     check('CP 1 < channel span 2: measurable ISI penalty even without noise (errors, EVM > −20 dB)', short.errors > 0 && short.evmDb > -20, short.errors + ' errors, EVM ' + short.evmDb.toFixed(1) + ' dB');
-    var aw = run({ ebn0Db: 8, nBits: 200000, ofdm: { cp: 16 } }, 8), cl = aw.ofdm.cpLossDb;
-    var lo = SDR.theory.qpskAwgn(8 - cl), hi = SDR.theory.qpskAwgn(8 - cl - 1.5);
-    check('AWGN at 8 dB: BER between theory with the CP loss (' + cl.toFixed(2) + ' dB) and 1.5 dB worse (channel-estimate noise)', aw.ber >= lo && aw.ber <= hi,
-      'BER ' + aw.ber.toExponential(3) + ', bounds [' + lo.toExponential(2) + ', ' + hi.toExponential(2) + ']');
+    // AWGN at 8 dB, many frames (each frame has one training estimate): split the gap to theory into CP energy and
+    // channel-estimation loss. Ideal CSI (genie H and phase) isolates the CP overhead.
+    function many(o, bits) { var rng = SDR.rng.createRng(8), e = 0, n = 0, last; while (n < bits) { last = SDR.qpsk.runLink({ ebn0Db: 8, nBits: 50000, ofdm: o }, rng); e += last.errors; n += last.bitsTx.length; } return { e: e, n: n, ber: e / n, ci: SDR.theory.wilsonInterval(e, n), last: last }; }
+    var g0 = many({ cp: 0, chest: 'ideal' }, 4e5), g16 = many({ cp: 16, chest: 'ideal' }, 4e5), gNc = many({ cp: 16, chest: 'ideal', chargeCp: false }, 4e5), est = many({ cp: 16 }, 3e5);
+    var cpDb = g16.last.ofdm.cpLossDb, t0 = SDR.theory.qpskAwgn(8), tCp = SDR.theory.qpskAwgn(8 - cpDb);
+    approx('CP energy overhead readout, CP 16 of 64: 10·log10(80/64)', cpDb, 0.9691, 1e-4);
+    check('ideal CSI, CP 0: AWGN BER inside the 95 % interval of QPSK theory', inCi(t0, g0), ciText(g0, t0));
+    check('ideal CSI, CP 16, CP energy charged: theory shifted by the CP overhead', inCi(tCp, g16), ciText(g16, tCp));
+    check('ideal CSI, CP 16, CP energy not charged: back on theory', inCi(t0, gNc), ciText(gNc, t0));
+    var lossEst = SDR.theory.qpskEbn0ForBer(g16.ber) - SDR.theory.qpskEbn0ForBer(est.ber);
+    check('LS + DFT estimate (training symbol + pilot phase) costs 0.8–1.7 dB over ideal CSI', lossEst > 0.8 && lossEst < 1.7,
+      'BER ' + est.ber.toExponential(3) + ' vs ' + g16.ber.toExponential(3) + ' → ' + lossEst.toFixed(2) + ' dB');
+  });
+
+  // "Shortest word within 0.1 dB" must only answer when the intervals decide it.
+  group('BER engine: shortest word', function () {
+    function pt(v, ber, e) { return { value: v, ber: ber, errors: e, bits: Math.round(e / ber) }; }
+    var low = SDR.ber.smallestWordWithin([pt(6, 2.3e-3, 40), pt(8, 1.2e-3, 30), pt(9, 9.8e-4, 25), pt(24, 9.5e-4, 24)], 0.1);
+    check('low-error run (< 100 errors per point) says "need more errors", not a word length', low.status === 'need' && low.word === undefined && isFinite(low.bitsPerPoint), JSON.stringify(low));
+    var many2 = SDR.ber.smallestWordWithin([pt(6, 2.32e-3, 5000), pt(8, 1.17e-3, 5000), pt(9, 9.75e-4, 5000), pt(24, 9.5e-4, 5000)], 0.1);
+    check('5000 errors per point: 9 bits (8 bits is 0.18 dB worse, outside the interval)', many2.status === 'ok' && many2.word === 9, JSON.stringify(many2));
+    var str = SDR.ber.smallestWordWithin([pt(8, 1.12e-3, 300), pt(24, 9.5e-4, 300)], 0.1);
+    check('a loss near 0.1 dB with 300 errors is undecided and asks for more bits per point', str.status === 'need' && str.bitsPerPoint > 300 / 9.5e-4, JSON.stringify(str));
   });
 
   // ---------------- Phase 4: streaming link, channel model, equalizers ----------------

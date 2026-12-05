@@ -48,6 +48,18 @@
   per subcarrier and readouts. BER: a Waveform selector in the curve editor and the preset "OFDM vs single carrier +
   LMS (3-tap severe)".
 
+### Review fixes
+- OFDM: "Ideal CSI (genie)" channel estimate (true H and phase) and an "Eb/N0 counts CP energy" switch (default on);
+  a "CP energy overhead" readout. At 8 dB in AWGN (CP 16), the 2.2 dB gap to QPSK theory splits into 0.97 dB of CP
+  energy and 1.24 dB of channel estimation (training-symbol LS + DFT and pilot phase). The earlier figure of 1.7e-3
+  came from one 200 000-bit frame (one training estimate); averaged over many frames the BER is 2.95e-3.
+- "Shortest word within 0.1 dB" is decided with 95 % intervals: a word counts as within when the interval's upper
+  bound of its loss is ≤ 0.1 dB, and as worse when the lower bound is > 0.1 dB. Every compared point needs ≥ 100
+  errors; otherwise the summary says "need more errors" and how many bits per point to run. The preset now runs to
+  2500 errors per point.
+- Explainer and README notes: why coding without an interleaver loses to no coding in block fading, and why uncoded
+  OFDM loses to single carrier + LMS on a spectral null.
+
 ## 1.1.0 — Design and motion
 
 - New "instrument panel" design: dark-first with a matching light theme, one accent (scope cyan) plus lock / warning /

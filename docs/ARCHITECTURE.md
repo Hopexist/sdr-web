@@ -161,7 +161,7 @@ equalizer can train on the known preamble.
 
 ## Tests and CI
 
-`tests.html` runs `js/tests.js` in the browser (299 checks) and writes `PASS n/n` into `<pre id="ci-result">`.
+`tests.html` runs `js/tests.js` in the browser (306 checks) and writes `PASS n/n` into `<pre id="ci-result">`.
 `.github/workflows/tests.yml` serves the folder with `python3 -m http.server`, then `ci/run-browser-tests.mjs`
 drives the preinstalled headless Chrome over the DevTools protocol: it waits for `PASS`, then loads every page and
 fails on any uncaught exception, console error, or the `data-error` attribute the error banner sets.

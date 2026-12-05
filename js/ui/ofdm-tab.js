@@ -37,19 +37,21 @@
         { value: 'severe', label: '3-tap severe (deep null)' }, { value: 'exp', label: 'Exponential PDP (rms 1 sample)' }] }),
     fade: ui.toggle({ label: 'Rayleigh fading on each tap', checked: false, onChange: changed, title: 'Independent Jakes fading per path, fd·Ts = 1e-4 per sample' }),
     timing: ui.select({ label: 'Timing', value: 'real', onChange: changed, options: [{ value: 'real', label: 'Real (training correlation, first path)' }, { value: 'ideal', label: 'Ideal (genie)' }] }),
-    chest: ui.select({ label: 'Channel estimate', value: 'dft', onChange: changed, options: [{ value: 'dft', label: 'LS + DFT denoising (taps inside the CP)' }, { value: 'ls', label: 'Raw LS from the training symbol' }] }),
+    chest: ui.select({ label: 'Channel estimate', value: 'dft', onChange: changed, options: [{ value: 'dft', label: 'LS + DFT denoising (taps inside the CP)' }, { value: 'ls', label: 'Raw LS from the training symbol' },
+      { value: 'ideal', label: 'Ideal CSI (genie: true H and phase)' }] }),
+    chargeCp: ui.toggle({ label: 'Eb/N0 counts CP energy', checked: true, onChange: changed, title: 'On: the prefix’s energy is charged to each bit (the honest cost). Off: only the useful part counts, so ideal-CSI curves sit on single-carrier theory.' }),
     seed: ui.slider({ key: 'oSeed', label: 'Seed', min: 1, max: 999, step: 1, value: 1, onChange: changed })
   };
   var berBtn = ui.button({ label: 'Quick BER check', title: 'Frames until ≥ 100 errors or 10⁶ bits', onClick: toggleBer });
   var berOut = el('p', 'muted', '');
-  box.appendChild(ui.group('OFDM (N = 64, 8 pilots, 55 data subcarriers)', [c.mod, c.ebn0, c.cp, c.ch, c.fade, c.timing, c.chest, c.seed]));
+  box.appendChild(ui.group('OFDM (N = 64, 8 pilots, 55 data subcarriers)', [c.mod, c.ebn0, c.cp, c.chargeCp, c.ch, c.fade, c.timing, c.chest, c.seed]));
   var row = el('div', 'btn-row'); row.appendChild(berBtn.el); box.appendChild(ui.group('BER', [row, berOut]));
 
   function cfg() {
     var p = c.ch.get(), taps = p === 'awgn' ? null : SDR.channel.multipathPresets(p, { spacing: 1, rmsDelay: 1 });
     return { modulation: c.mod.get(), ebn0Db: c.ebn0.get(), nBits: 20000,
       channel: taps ? { multipath: { taps: taps, tapFading: c.fade.get() ? 1e-4 : 0 } } : {},
-      ofdm: { N: 64, cp: c.cp.get(), timing: c.timing.get(), chest: c.chest.get() } };
+      ofdm: { N: 64, cp: c.cp.get(), timing: c.timing.get(), chest: c.chest.get(), chargeCp: c.chargeCp.get() } };
   }
 
   // ---------- plots ----------
@@ -78,7 +80,7 @@
       { type: 'scatter', x: ks, y: es, color: PAL[1], radius: 2.5, label: 'estimate |Ĥ|' }]);
     pH.setOptions({ annotations: r.ofdm.pilots.map(function (k) { return { type: 'vline', x: k }; }) });
     var rows = [['BER (errors / bits)', r.errors + ' / ' + r.bitsTx.length + ' = ' + (r.errors ? r.ber.toExponential(2) : '0')],
-      ['EVM', isFinite(r.evmDb) ? r.evmDb.toFixed(1) + ' dB' : '–'], ['CP energy cost', r.ofdm.cpLossDb.toFixed(2) + ' dB'],
+      ['EVM', isFinite(r.evmDb) ? r.evmDb.toFixed(1) + ' dB' : '–'], ['CP energy overhead', r.ofdm.cpLossDb.toFixed(2) + ' dB' + (r.ofdm.cpCharged ? ' (charged to Eb)' : ' (not charged to Eb)')],
       ['FFT window start (est / true)', r.frameStart + ' / ' + r.trueStart], ['OFDM symbols', String(r.ofdm.nSym)]];
     tbl.textContent = '';
     rows.forEach(function (x) { var tr2 = el('tr'); tr2.appendChild(el('th', '', x[0])); tr2.appendChild(el('td', 'num', x[1])); tbl.appendChild(tr2); });

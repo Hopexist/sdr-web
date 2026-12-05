@@ -164,15 +164,39 @@
     }
     return NaN;
   }
-  // Fixed-point word-length sweep: each point's BER → the QPSK Eb/N0 that gives it in theory; the point with the
-  // longest word is the floating-point reference (16+ bits match floating point; see tests). Returns the smallest
-  // word whose equivalent Eb/N0 is within tolDb of the reference and every longer word too, or NaN.
-  function smallestWordWithin(results, tolDb) {
-    var pts = results.filter(function (r) { return r && !r.skipped && r.errors > 0; }).sort(function (a, b) { return a.value - b.value; });
-    if (pts.length < 2) return NaN;
-    var ref = SDR.theory.qpskEbn0ForBer(pts[pts.length - 1].ber), best = NaN;
-    for (var i = pts.length - 1; i >= 0; i--) { if (ref - SDR.theory.qpskEbn0ForBer(pts[i].ber) <= tolDb) best = pts[i].value; else break; }
-    return best;
+  // Fixed-point word-length sweep: "shortest word within tolDb of floating point", decided with confidence intervals.
+  // Each point's BER maps to the QPSK Eb/N0 that gives it in theory; the longest word is the floating-point reference
+  // (16+ bits match floating point; see tests). Loss of word W = Eb(ref) − Eb(W). From the 95 % Wilson intervals of
+  // both points: upper = Eb(ref, low BER) − Eb(W, high BER), lower = Eb(ref, high BER) − Eb(W, low BER).
+  //   within: upper ≤ tol;  worse: lower > tol;  otherwise undecided.
+  // Walking down from the longest word, the answer is the last word that is "within" before the first "worse" (or the
+  // shortest, if all are within). Every compared point needs ≥ minErrors (100) errors; an undecided or under-sampled
+  // point gives { status: 'need', at: W, bitsPerPoint } instead: the bits per point that would make the decision.
+  function smallestWordWithin(results, tolDb, o) {
+    o = o || {};
+    var minErr = o.minErrors || 100, z = o.z || 1.96, Eb = SDR.theory.qpskEbn0ForBer;
+    var pts = results.filter(function (r) { return r && !r.skipped && isFinite(r.ber); }).sort(function (a, b) { return a.value - b.value; });
+    if (pts.length < 2) return { status: 'need', at: NaN, bitsPerPoint: NaN, reason: 'fewer than 2 points' };
+    var ref = pts[pts.length - 1];
+    function ci(r) { return SDR.theory.wilsonInterval(r.errors, r.bits, z); }
+    // Errors per point for a ±(margin/2) dB interval on each of two points: half-width ≈ z·s/√e dB, where s is the
+    // slope of Eb(BER) in dB per neper of BER (from theory, around this BER).
+    function bitsFor(r, margin) {
+      var b = Math.max(r.ber, 1e-9), s = Math.abs(Eb(b * 1.1) - Eb(b / 1.1)) / (2 * Math.log(1.1));
+      var e = Math.ceil(Math.pow(2 * z * s / Math.max(margin, 0.01), 2));
+      return Math.ceil(Math.max(e, minErr) / b);
+    }
+    if (ref.errors < minErr) return { status: 'need', at: ref.value, bitsPerPoint: Math.ceil(minErr / Math.max(ref.ber, 1e-9)), reason: 'reference has < ' + minErr + ' errors' };
+    var rc = ci(ref), best = ref.value;
+    for (var i = pts.length - 2; i >= 0; i--) {
+      var p = pts[i];
+      if (p.errors < minErr) return { status: 'need', at: p.value, bitsPerPoint: Math.ceil(minErr / Math.max(p.ber, 1e-9)), reason: p.value + ' bits has < ' + minErr + ' errors' };
+      var pc = ci(p), upper = Eb(Math.max(rc[0], 1e-12)) - Eb(pc[1]), lower = Eb(rc[1]) - Eb(Math.max(pc[0], 1e-12)), loss = Eb(ref.ber) - Eb(p.ber);
+      if (upper <= tolDb) { best = p.value; continue; }
+      if (lower > tolDb) return { status: 'ok', word: best, nextWord: p.value, nextLossDb: loss };   // nextWord: the first word that is worse
+      return { status: 'need', at: p.value, bitsPerPoint: Math.max(bitsFor(p, Math.abs(tolDb - loss)), bitsFor(ref, Math.abs(tolDb - loss))), reason: 'interval straddles ' + tolDb + ' dB' };
+    }
+    return { status: 'ok', word: best };
   }
   // Implementation loss = required(sim) − required(theory), both found by the same interpolation.
   function implementationLoss(sim, theory, target) { return requiredEbN0(sim, target) - requiredEbN0(theory, target); }

@@ -9,6 +9,7 @@
   var status = page.status, panel = document.getElementById('controls');
   function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
   function fmtS(s) { if (!isFinite(s)) return '–'; s = Math.round(s); return s < 60 ? s + ' s' : Math.floor(s / 60) + ' min ' + (s % 60) + ' s'; }
+  function fmtBits(n) { return !isFinite(n) ? '–' : n >= 1e9 ? '> 1e9' : n >= 1e6 ? (n / 1e6).toPrecision(2) + 'M' : n >= 1e3 ? Math.round(n / 1e3) + 'k' : String(n); }
   function fmtE(v, d) { return isFinite(v) ? (v === 0 ? '0' : v.toExponential(d === undefined ? 2 : d)) : '–'; }
 
   // ---------- curves ----------
@@ -71,9 +72,9 @@
         curve({ name: 'Soft, no interleaver', state: st(Object.assign({ code: 'soft' }, f)), values: '0:2:20', stop: { minErrors: 100, maxBits: 1e6, maxSecondsPerPoint: 20 } }),
         curve({ name: 'Hard + interleaver', state: st(Object.assign({ code: 'hard', ilOn: true, ilRows: 64, ilCols: 32 }, f)), values: '0:2:20', stop: { minErrors: 100, maxBits: 1e6, maxSecondsPerPoint: 20 } }),
         curve({ name: 'Soft + interleaver', state: st(Object.assign({ code: 'soft', ilOn: true, ilRows: 64, ilCols: 32 }, f)), values: '0:1:14', stop: { minErrors: 100, maxBits: 1e6, maxSecondsPerPoint: 20 } })]; } },
-    { name: 'BER vs word length', note: 'Real sync, 7 dB, every word length set at once (data, taps, NCO). The summary reports the shortest word within 0.1 dB of the 24-bit (floating-point) point; below it the SQNR and the NCO dead zone take over.',
+    { name: 'BER vs word length', note: 'Real sync, 7 dB, every word length set at once (data, taps, NCO). The summary reports the shortest word within 0.1 dB of the 24-bit (floating-point) point, decided from 95 % intervals (≥ 100 errors per point, else "need more errors"); below it the SQNR and the NCO dead zone take over.',
       curves: function () { return [curve({ name: 'Fixed point, real sync', state: st({ ebn0: 7, phase: 30, cfo: 0.01, timing: 0.3, cfoMode: 'real', timingMode: 'real', carrierMode: 'real', frameMode: 'real', fxOn: true }),
-        param: 'rx.fixed.word', values: '4, 5, 6, 7, 8, 9, 10, 12, 16, 24', stop: { minErrors: 300, maxBits: 1e6, maxSecondsPerPoint: 30 } })]; } },
+        param: 'rx.fixed.word', values: '4, 5, 6, 7, 8, 9, 10, 12, 16, 24', stop: { minErrors: 2500, maxBits: 6e6, maxSecondsPerPoint: 180 } })]; } },
     { name: 'OFDM vs single carrier + LMS (3-tap severe)', note: 'Uncoded, QPSK, delays of 0/1/2 samples or symbols with a −21 dB null. OFDM never fails to train but loses its null subcarriers, so its BER falls slowly, like fading; LMS spreads the null over every symbol and wins at high SNR, but below ≈ 12 dB its training breaks down.',
       curves: function () { var mp = { mpOn: true, mpPreset: 'severe', mpSpacing: '1' }; return [
         curve({ name: 'OFDM, CP 16, real timing', state: st(Object.assign({ wave: 'ofdm', ofdmCp: 16, timingMode: 'real' }, mp)), values: '4:2:24', stop: { minErrors: 100, maxBits: 1e6, maxSecondsPerPoint: 20 } }),
@@ -219,7 +220,7 @@
     all.forEach(function (x) { if (x.key && x.key in c.state) x.set(c.state[x.key], true); });
     var box = el('div', 'link-setup');
     box.appendChild(el('h3', 'grid-title', 'Link setup (same controls as the QPSK page)'));
-    box.appendChild(ui.group('Signal', [Q.c.wave, Q.c.ofdmCp].concat(Q.groups.signal)));
+    box.appendChild(ui.group('Signal', [Q.c.wave, Q.c.ofdmCp, Q.c.ofdmChargeCp].concat(Q.groups.signal)));
     box.appendChild(ui.group('Channel', Q.groups.channel));
     Q.sections.forEach(function (sx) { box.appendChild(ui.section(sx[0], sx[1], sx[2]).el); });
     box.appendChild(ui.group('Receiver', Q.groups.receiver));
@@ -334,8 +335,8 @@
       var th = theoryOf(c), eb = B.resolveParam(c.param) === 'ebn0Db', tr = el('tr');
       var tb = 0, ts = 0; c.results.forEach(function (r) { tb += r.bits; ts += r.seconds; });
       var loss = function (t) { var v = eb && th ? B.implementationLoss(c.results, th.pts, t) : NaN; return isFinite(v) ? v.toFixed(2) + ' dB' : '–'; };
-      var slope = eb ? B.diversitySlope(c.results) : NaN, word = B.resolveParam(c.param) === 'rx.fixed.word' ? B.smallestWordWithin(c.results, 0.1) : NaN;
-      [c.name, th ? th.kind : '–', loss(1e-3), loss(1e-4), isFinite(slope) ? slope.toFixed(2) : '–', isFinite(word) ? word + ' bits' : '–', tb.toLocaleString(), fmtS(ts)].forEach(function (v, i) {
+      var slope = eb ? B.diversitySlope(c.results) : NaN, word = B.resolveParam(c.param) === 'rx.fixed.word' ? B.smallestWordWithin(c.results, 0.1) : null;
+      [c.name, th ? th.kind : '–', loss(1e-3), loss(1e-4), isFinite(slope) ? slope.toFixed(2) : '–', !word ? '–' : word.status === 'ok' ? word.word + ' bits' : 'need more errors: ≈ ' + fmtBits(word.bitsPerPoint) + ' bits/point (at ' + word.at + ' bits)', tb.toLocaleString(), fmtS(ts)].forEach(function (v, i) {
         var td = el('td', i ? 'num' : '', v); if (!i) td.style.borderLeft = '4px solid ' + c.color; tr.appendChild(td);
       });
       sumTable.appendChild(tr);

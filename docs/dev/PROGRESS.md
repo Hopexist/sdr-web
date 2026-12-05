@@ -110,3 +110,14 @@ Tests 292 → 299 (Brave). Impeccable static: see final report.
 - All six new BER presets run in headless Brave with the worker pool, no page errors; memory 34 %.
 - Tests also pass from file:// in Brave (299/299). CI green on all four feature pushes.
 - docs/img/digital-16qam-dark.png added (Brave, 1280 px, checked by eye). Final report: docs/dev/REPORT.md.
+
+### Review fixes (after the run)
+
+- OFDM AWGN split at 8 dB, CP 16: ideal CSI CP 0 1.83e-4 (theory 1.91e-4); ideal CSI 7.46e-4 (0.97 dB CP); LS + DFT
+  2.95e-3 (+1.24 dB estimation); ideal CSI with CP energy not charged 1.96e-4. The earlier 1.7e-3 was one frame.
+- "Ideal CSI" initially still tracked phase from the pilots (0.28 dB alone); the genie now uses the true phase too.
+- Shortest word: interval-based (≥ 100 errors per point, else "need more errors" + bits per point). 300 and 1000
+  errors per point → undecided; 2500 → 8 bits (was 9 from a noisy point estimate). Preset stop: 2500 errors.
+- Tests 299 → 306 (Brave). Impeccable static: 0 findings on qpsk.html, ber.html.
+- A JS apostrophe escape was lost in an edit (two scripts failed to parse); fixed and every changed file is now
+  syntax-checked with `node --check` before the browser run.

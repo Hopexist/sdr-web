@@ -7,12 +7,13 @@
  * Frame: guard zeros · training symbol (known QPSK on every used subcarrier) · data symbols · guard zeros.
  * Subcarriers: DC (k = 0) unused, pilots at k = 4, 12, …, 60 (8 of them, known QPSK), the other 55 carry data.
  * Unitary FFT/IFFT (scaled by 1/√N), so a subcarrier symbol with Es = 1 sees the per-sample noise variance σ².
- * Eb/N0 charges the cyclic prefix: σ² = ((N + cp)/N)/(k·Eb/N0), so in AWGN the BER is the single-carrier theory at
- * Eb/N0 − 10·log10(1 + cp/N). (Pilots and the training symbol are overhead in time, not charged, like the
+ * Eb/N0 charges the cyclic prefix by default (o.chargeCp): σ² = ((N + cp)/N)/(k·Eb/N0), so with ideal CSI in AWGN the
+ * BER is the single-carrier theory at Eb/N0 − 10·log10(1 + cp/N); with chargeCp false it is the theory itself. (Pilots and the training symbol are overhead in time, not charged, like the
  * single-carrier preamble.)
  * Receiver: timing by cross-correlation with the training symbol (real: first path ≥ 0.3 × the peak, so the FFT window
  * starts at the earliest echo; ideal: the true start), FFT, LS channel estimate Ĥ[k] = Y[k]/X[k] from the training
- * symbol (o.chest 'dft', the default, then denoises it by keeping only the taps inside the CP; 'ls' uses it raw), per-symbol common phase from the pilots, one-tap equalizer Z[k] = Y[k]·e^{−jφ}/Ĥ[k], hard decisions.
+ * symbol (o.chest 'dft', the default, then denoises it by keeping only the taps inside the CP; 'ls' uses it raw;
+ * 'ideal' uses the true H: a genie for measuring the estimation loss), per-symbol common phase from the pilots, one-tap equalizer Z[k] = Y[k]·e^{−jφ}/Ĥ[k], hard decisions.
  * With CP ≥ channel length − 1 there is no ISI; a shorter CP leaves the previous symbol's echo in the window.
  */
 (function () {
@@ -45,7 +46,7 @@
   }
 
   function createLink(cfgIn, rng) {
-    var cfg = SDR.qpsk.withDefaults(Object.assign({}, cfgIn, { ofdm: null })), o = Object.assign({ N: 64, cp: 16, timing: 'real', chest: 'dft' }, cfgIn.ofdm);
+    var cfg = SDR.qpsk.withDefaults(Object.assign({}, cfgIn, { ofdm: null })), o = Object.assign({ N: 64, cp: 16, timing: 'real', chest: 'dft', chargeCp: true }, cfgIn.ofdm);
     var N = o.N, CP = Math.max(0, Math.round(o.cp)), L = layout(N), C = SDR.mapping.constellation(cfg.modulation || 'qpsk'), k = C.k, ch = cfg.channel;
     var perSym = L.data.length * k, nSym = Math.max(1, Math.ceil(Math.max(1, cfg.nBits) / perSym));
     var bits = rng.randomBits(nSym * perSym);
@@ -61,7 +62,9 @@
     if (ch.fading && ch.fading.mode !== 'block') list.push(Object.assign({ type: 'fading', sps: 1 }, ch.fading));
     var chain = SDR.channel.createChain(list, { rng: rng }), mp = chain.stages.multipath, M = mp ? mp.bulkDelay : 0;
     var hBlock = ch.fading && ch.fading.mode === 'block' ? rng.randnComplex(1, 1) : null;   // one CN(0,1) gain per frame
-    var sigma2 = ((N + CP) / N) / (k * Math.pow(10, cfg.ebn0Db / 10));
+    // o.chargeCp (default true): Eb includes the CP's share of the symbol energy, the honest cost of the prefix.
+    // Off, Eb counts only the useful part, so an ideal-CSI curve lands on single-carrier theory.
+    var cpOverheadDb = 10 * Math.log10((N + CP) / N), sigma2 = (o.chargeCp !== false ? (N + CP) / N : 1) / (k * Math.pow(10, cfg.ebn0Db / 10));
 
     // ---- transmitter: one OFDM symbol (with CP) at a time ----
     var txSym = -1;                                 // −1 = training, then data 0…nSym−1
@@ -107,6 +110,7 @@
         H = { re: new Float64Array(N), im: new Float64Array(N) };
         L.used.forEach(function (sc) { var xr = Xt.re[sc], xi = Xt.im[sc]; H.re[sc] = Y.re[sc] * xr + Y.im[sc] * xi; H.im[sc] = Y.im[sc] * xr - Y.re[sc] * xi; });  // Y·conj(X)/|X|², |X| = 1
         if (o.chest === 'dft') H = dftDenoise(H);
+        else if (o.chest === 'ideal') H = genieH();
         return;
       }
       var pr = 0, pi = 0;   // common phase: Σ Y·conj(Ĥ·P) over the pilots
@@ -114,7 +118,7 @@
         var p = pilotAt(i), gr = H.re[sc] * p.re - H.im[sc] * p.im, gi = H.re[sc] * p.im + H.im[sc] * p.re;
         pr += Y.re[sc] * gr + Y.im[sc] * gi; pi += Y.im[sc] * gr - Y.re[sc] * gi;
       });
-      var ph = Math.atan2(pi, pr), cr = Math.cos(ph), ci = Math.sin(ph), b = s * perSym;
+      var ph = o.chest === 'ideal' ? 0 : Math.atan2(pi, pr), cr = Math.cos(ph), ci = Math.sin(ph), b = s * perSym;   // genie: the phase is in Ĥ already
       cpePhase.push(ph);
       L.data.forEach(function (sc, j) {
         var yr = Y.re[sc] * cr + Y.im[sc] * ci, yi = Y.im[sc] * cr - Y.re[sc] * ci, hr = H.re[sc], hi = H.im[sc], d = hr * hr + hi * hi || 1e-30;
@@ -163,6 +167,13 @@
       }
       return { done: done, progress: Math.min(1, (txSym + 1) / (nSym + 1)), errors: errors, bits: decided };
     }
+    // Ideal CSI: the true H[k] of the static taps (and the per-frame block gain), with the phase ramp of the FFT
+    // window's offset from the true symbol start. (Time-varying fading is not tracked by this genie.)
+    function genieH() {
+      var h = trueH(), off = start - trueStart, re = new Float64Array(N), im = new Float64Array(N);
+      for (var sc = 0; sc < N; sc++) { var a = 2 * Math.PI * sc * off / N, c = Math.cos(a), s2 = Math.sin(a); re[sc] = h.re[sc] * c - h.im[sc] * s2; im[sc] = h.re[sc] * s2 + h.im[sc] * c; }
+      return { re: re, im: im };
+    }
     function trueH() {   // static channel response per subcarrier (magnitude only: the window offset is a phase ramp)
       var re = new Float64Array(N), im = new Float64Array(N), taps = mp ? mp.taps : [{ delay: 0, g: { re: 1, im: 0 } }];
       for (var sc = 0; sc < N; sc++) taps.forEach(function (t) { var a = -2 * Math.PI * sc * t.delay / N; re[sc] += t.g.re * Math.cos(a) - t.g.im * Math.sin(a); im[sc] += t.g.re * Math.sin(a) + t.g.im * Math.cos(a); });
@@ -175,7 +186,7 @@
       var e = evmN ? Math.sqrt(evm / evmN) : NaN;
       return {
         bitsTx: bits, errors: errors, ber: errors / bits.length, evm: e, evmDb: 20 * Math.log10(e), frameStart: start, trueStart: trueStart,
-        ofdm: { N: N, cp: CP, data: L.data, pilots: L.pilots, nSym: nSym, cpLossDb: 10 * Math.log10((N + CP) / N), timing: o.timing },
+        ofdm: { N: N, cp: CP, data: L.data, pilots: L.pilots, nSym: nSym, cpLossDb: cpOverheadDb, cpCharged: o.chargeCp !== false, chest: o.chest, timing: o.timing },
         traces: { payload: { re: Float64Array.from(payR), im: Float64Array.from(payI) }, hEst: H, hTrue: trueH(), corr: Float64Array.from(corrTrace), cpe: Float64Array.from(cpePhase), errorPositions: errPos },
         cfg: cfgIn
       };

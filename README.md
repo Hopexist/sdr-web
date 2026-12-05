@@ -18,7 +18,7 @@ Plain HTML, CSS and JavaScript, with no install and no libraries.
 | **FM** | Set Δf and W and watch Carson's band and the Bessel sidebands J_n(β)²; discriminator or PLL demodulator; 75 µs emphasis; push the CNR down and *hear* the threshold clicks. |
 | **Digital link** (`qpsk.html`) | BPSK, QPSK, 8-PSK or 16-QAM (Gray, Es = 1) through a complete digital receiver: RRC matched filter, M-th-power CFO estimate, Gardner timing with a Farrow interpolator, decision-directed PLL, equalizers (NLMS, CMA, zero-forcing), preamble/pilot channel estimates, frame sync, an optional K = 7 convolutional code with hard or soft Viterbi decoding and a block interleaver, a bit-true fixed-point mode for the matched filter, interpolator and PLL, and an **OFDM** tab (64 subcarriers, cyclic prefix, LS channel estimate, one-tap equalizer). Every stage can be **Real** or **Ideal**, and you see the constellation after each one. |
 | **BER** | Sweep any parameter (Eb/N0, ADC bits, loop bandwidth, Doppler…), watch points land on the theory curve with 95% confidence intervals, read off implementation loss, export CSV/JSON/PNG. Runs in a Web Worker pool when served over http. |
-| **Tests** | 299 checks run in your browser: DSP building blocks, noise scaling, noiseless loopbacks, sync loops locking, BER inside its confidence interval of theory. |
+| **Tests** | 306 checks run in your browser: DSP building blocks, noise scaling, noiseless loopbacks, sync loops locking, BER inside its confidence interval of theory. |
 
 Every run is reproducible from its seed, and "Copy link" puts the whole setup in the URL.
 Keyboard: `Space` run/play, `R` reset, `L` copy link, `T` theme, `?` for the list.
@@ -51,9 +51,9 @@ Numbers measured with the simulator itself (BER page presets and `tests.html`); 
 | 8-bit ADC clipping at −4 dB backoff: BER growth | QPSK × 1.5, 16-QAM × 55 | QPSK needs signs only |
 | K = 7 rate-½ code on QPSK: coding gain at 1e-4 (hard / soft Viterbi) | 2.76 dB / 4.84 dB (soft − hard = 2.08 dB) | ≈ 2 dB soft over hard |
 | Block Rayleigh (32 symbols per fade), BER at 6 dB: uncoded / soft / soft + 64 × 32 interleaver | 5.0e-2 / 7.0e-2 / 1.5e-4 (0 errors in 4e5 bits at 8 dB) | interleaving turns fades into diversity |
-| Fixed-point receiver (real sync, 7 dB): shortest word within 0.1 dB of 24-bit | 9 bits (7 bits: 0.33 dB, 6: 0.8 dB, 5: 2.0 dB) | ≈ 6 dB SQNR per bit; ±0.1 dB resolution (~300 errors per point) |
+| Fixed-point receiver (real sync, 7 dB): shortest word within 0.1 dB of 24-bit, decided from 95 % intervals | 8 bits (0.03 dB; 7 bits: 0.24 dB, 6: 0.69 dB, 5: 2.1 dB), 2500 errors per point | ≈ 6 dB SQNR per bit |
 | OFDM (N = 64, CP 16), 3-tap severe channel: CP ≥ channel span vs CP 1, no noise | 0 errors, EVM −63 dB vs ISI (EVM −6 dB) | no ISI once CP ≥ span |
-| OFDM in AWGN at 8 dB: BER vs single-carrier theory with the CP loss (0.97 dB) | 1.7e-3 vs 7.4e-4 (≈ 1.2 dB: channel-estimate noise) | estimate noise ≈ 19/64 of the data noise |
+| OFDM in AWGN at 8 dB, CP 16: ideal CSI with CP 0 / ideal CSI / LS + DFT estimate | 1.8e-4 / 7.5e-4 / 2.95e-3 | theory 1.9e-4; split: 0.97 dB CP energy + 1.24 dB estimation |
 | 3-tap severe, uncoded QPSK at 14 / 18 dB: OFDM vs single carrier + LMS | 5.0e-2 / 2.4e-2 vs 2.3e-2 / 6.6e-3 | OFDM loses the null subcarriers without coding |
 | QPSK, full real sync chain: loss at 1e-3 / 1e-4 | 0.10 dB / 0.14 dB | small, > 0 (loop jitter) |
 | Rayleigh fading: diversity slope | 0.98 decades/decade | 1 (0.999 over the same range) |
@@ -82,7 +82,7 @@ preset 1 11.0 → 6.3 s, preset 2 13.1 → 6.5 s, preset 4 25.3 → 8.8 s, prese
 
 ## Tests
 
-Open `tests.html`. The banner should read **PASS 299 / 299**; the plots below it are demos to check by eye.
+Open `tests.html`. The banner should read **PASS 306 / 306**; the plots below it are demos to check by eye.
 
 CI runs the same page on every push: [.github/workflows/tests.yml](.github/workflows/tests.yml) serves the site,
 drives headless Chrome over the DevTools protocol ([ci/run-browser-tests.mjs](ci/run-browser-tests.mjs), no npm),
@@ -128,6 +128,18 @@ History: [CHANGELOG.md](CHANGELOG.md).
 - **Clipping barely hurts QPSK.** All four points have the same amplitude and the information is in the signs of
   I and Q, so clipping the peaks at 0 dB backoff costs much less than its SQNR suggests. 16-QAM is not so forgiving:
   at −4 dB backoff its BER grows 55-fold while QPSK's grows 1.5-fold.
+
+<!-- DRAFT: edit -->
+- **Coding without an interleaver can lose to no coding at all.** In block fading a deep fade wipes out ~64
+  consecutive coded bits, more than a K = 7 code can fix within its memory, and each coded bit carries half the
+  energy. Measured at 6 dB: 7.0e-2 soft-decoded without an interleaver vs 5.0e-2 uncoded; with a 64 × 32 interleaver,
+  1.5e-4.
+
+<!-- DRAFT: edit -->
+- **Uncoded OFDM loses to a single-carrier LMS equalizer on a spectral null.** The few subcarriers near the −21 dB
+  null of "3-tap severe" are almost always wrong, so OFDM's BER falls slowly (5.0e-2 at 14 dB, 2.4e-2 at 18 dB); LMS
+  turns the null into a fixed SNR loss spread over every symbol (2.3e-2, 6.6e-3). Coding with interleaving across
+  subcarriers is the standard fix; this project's OFDM is uncoded, so that is not measured here.
 
 <!-- DRAFT: edit -->
 - **Equalizers can't fix spectral nulls.** A zero-forcing equalizer inverts the channel, so a deep null becomes huge
