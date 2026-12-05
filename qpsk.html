@@ -48,6 +48,14 @@
         SQNR; once the SQNR is well above the link's Es/N0 the BER no longer notices, which is why around 8 bits per word
         is enough here. Two failure modes show up at short words: overflow (saturate clamps, wrap jumps to the other
         end) and the NCO dead zone, where every loop update is smaller than half an LSB and the PLL stops moving.</p>
+      <p><strong>OFDM (the second tab).</strong> Instead of one fast stream of symbols, OFDM sends 64 slow ones side by side
+        on orthogonal subcarriers, built with one IFFT. Each symbol starts with a cyclic prefix: a copy of its own tail.
+        As long as the prefix is longer than the channel's echoes, the channel acts on every subcarrier as a single
+        complex gain H[k], so one division per subcarrier (a one-tap equalizer) replaces the long LMS equalizer. The
+        receiver times the frame on a known training symbol, estimates H[k] from it (least squares, then denoised by
+        keeping only the taps that fit inside the prefix), and tracks the common phase with 8 pilots. The price: the
+        prefix costs energy (10·log10(1 + CP/64) dB), and subcarriers that sit in a spectral null are simply lost, so
+        uncoded OFDM on a frequency-selective channel behaves like fading until a code spreads bits across subcarriers.</p>
       <p><strong>RRC and the matched filter.</strong> Symbols are shaped by a root-raised-cosine pulse, and the receiver filters
         with the same pulse. Together they make a raised cosine, which is zero at every other symbol instant (no
         inter-symbol interference), and the matched filter maximizes SNR at the sampling instant. The roll-off β trades
@@ -115,11 +123,13 @@
 <script src="js/digital/equalizer.js"></script>
 <script src="js/digital/coding.js"></script>
 <script src="js/digital/fixed.js"></script>
+<script src="js/digital/ofdm.js"></script>
 <script src="js/digital/qpsk.js"></script>
 <script src="js/audio.js"></script>
 <script src="js/ui/controls.js"></script>
 <script src="js/ui/page.js"></script>
 <script src="js/ui/qpsk-controls.js"></script>
 <script src="js/ui/qpsk-page.js"></script>
+<script src="js/ui/ofdm-tab.js"></script>
 </body>
 </html>

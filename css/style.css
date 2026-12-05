@@ -591,3 +591,7 @@ html[data-motion="off"].vt-fallback body { animation: none; }
 @media (prefers-reduced-motion: reduce) {
   html:not([data-motion]) *, html:not([data-motion]) *::before, html:not([data-motion]) *::after { transition: none !important; animation: none !important; }
 }
+
+/* Digital link: Single carrier / OFDM tabs (js/ui/ofdm-tab.js). [data-ofdm] marks the OFDM panel and cards. */
+.ofdm-on #controls > :not([data-ofdm]), .ofdm-on #plots > :not([data-ofdm]):not(.explainer) { display: none; }
+body:not(.ofdm-on) [data-ofdm] { display: none; }

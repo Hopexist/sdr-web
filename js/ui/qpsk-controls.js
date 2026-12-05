@@ -7,7 +7,7 @@
   'use strict';
   var SDR = (window.SDR = window.SDR || {});
   var ui = SDR.ui;
-  var DEFAULTS = { fxOn: false, fxDataW: 12, fxDataF: 9, fxTapW: 10, fxTapF: 9, fxPhaseW: 12, fxRound: 'round', fxOverflow: 'sat', mod: 'qpsk', code: 'off', ilOn: false, ilRows: 64, ilCols: 32, ebn0: 10, sps: 8, rolloff: 0.35, spanAuto: true, span: 16, nbits: 4000, diff: false, input: 'random', text: 'Hello, world!',
+  var DEFAULTS = { wave: 'sc', ofdmCp: 16, fxOn: false, fxDataW: 12, fxDataF: 9, fxTapW: 10, fxTapF: 9, fxPhaseW: 12, fxRound: 'round', fxOverflow: 'sat', mod: 'qpsk', code: 'off', ilOn: false, ilRows: 64, ilCols: 32, ebn0: 10, sps: 8, rolloff: 0.35, spanAuto: true, span: 16, nbits: 4000, diff: false, input: 'random', text: 'Hello, world!',
     noise: true, phase: 30, cfo: 0.01, timing: 0.3, drift: 0,
     fadeOn: false, fadeModel: 'rayleigh', fadeMode: 'jakes', fadeBlock: 64, fdTs: 0.001, kDb: 10,
     mpOn: false, mpPreset: 'mild', mpSpacing: 1, mpRms: 1, mpFade: false,
@@ -28,6 +28,9 @@
       mod: sel('mod', 'Modulation', [{ value: 'bpsk', label: 'BPSK (1 bit/symbol)' }, { value: 'qpsk', label: 'QPSK (2 bits/symbol)' },
         { value: '8psk', label: '8-PSK (3 bits/symbol)' }, { value: '16qam', label: '16-QAM (4 bits/symbol)' }],
         'Gray-mapped constellation with Es = 1. The preamble and pilots stay QPSK; the carrier loop is decision-directed for all.'),
+      wave: sel('wave', 'Waveform', [{ value: 'sc', label: 'Single carrier (RRC)' }, { value: 'ofdm', label: 'OFDM (N = 64)' }],
+        'OFDM: 64 subcarriers, cyclic prefix, training-symbol channel estimate and a one-tap equalizer (multipath delays in samples)'),
+      ofdmCp: slider({ key: 'ofdmCp', label: 'OFDM cyclic prefix', min: 0, max: 32, step: 1, unit: 'samples', value: DEFAULTS.ofdmCp, title: 'Must cover the channel span' }),
       code: sel('code', 'Channel coding', [{ value: 'off', label: 'Off (uncoded)' }, { value: 'hard', label: 'Conv. K = 7, R = ½: hard Viterbi' },
         { value: 'soft', label: 'Conv. K = 7, R = ½: soft Viterbi' }],
         'Rate-½ convolutional code (133, 171 octal). Hard: decide bits first, then decode. Soft: decode the LLRs. Eb/N0 counts information bits.'),
@@ -143,6 +146,7 @@
     var mpTaps = SDR.channel.multipathPresets(s.mpPreset, { spacing: +s.mpSpacing, rmsDelay: s.mpRms });
     return {
       modulation: s.mod || 'qpsk', nBits: Math.round(s.nbits),
+      ofdm: s.wave === 'ofdm' ? { N: 64, cp: Math.round(s.ofdmCp), timing: s.timingMode === 'ideal' ? 'ideal' : 'real' } : null,
       coding: s.code && s.code !== 'off' ? { mode: s.code, interleave: s.ilOn ? { rows: Math.round(s.ilRows), cols: Math.round(s.ilCols) } : null } : null, bits: s.input === 'text' ? SDR.qpsk.textToBits(s.text || ' ') : null, diff: s.diff,
       sps: Math.round(s.sps), rolloff: s.rolloff, span: s.spanAuto ? 'auto' : Math.round(s.span), ebn0Db: s.ebn0, noise: s.noise,
       pilotEvery: s.carrierMode === 'pilot' ? Math.round(s.pilotEvery) : 0,

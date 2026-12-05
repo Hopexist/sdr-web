@@ -90,3 +90,17 @@ Decisions:
   removed the duplicate, kept the more detailed row.
 Measured (BER engine, 7 dB, real sync, ≥ 300 errors/point): 4: 6.2 dB, 5: 2.0, 6: 0.80, 7: 0.33, 8: 0.18, 9: 0.02 dB
 → 9 bits (±1, the per-point resolution is ~±0.1 dB). Tests 281 → 292 (Brave). Impeccable static: 0 findings.
+
+### Feature D: OFDM — done (started 02:27 UTC)
+
+Decisions:
+- Dispatch through `SDR.qpsk.createLink` when `cfg.ofdm` is set: the BER engine, workers and runChunked need no change.
+- Eb/N0 charges the CP energy (σ² = ((N + CP)/N)/(k·Eb/N0)); pilots and the training symbol are not charged, like the
+  single-carrier preamble.
+- Channel estimate: raw LS from one training symbol cost ~3 dB (estimate noise = data noise); DFT denoising (keep taps
+  −2…CP) is the default, ~1.2 dB above CP-adjusted theory remains. Raw LS stays selectable.
+- Timing: first path ≥ 0.3 × the correlation peak (the severe channel's strongest tap is the middle one).
+- The OFDM tab is not in the URL hash (single-carrier state only).
+- Observation, not a regression: single carrier + LMS on 3-tap severe fails below ~12 dB (BER 0.87 at 10 dB, i.e.
+  wrong training/ambiguity); identical results on the v1.1 code (e80da0b). Worth a look later.
+Tests 292 → 299 (Brave). Impeccable static: see final report.

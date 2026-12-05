@@ -326,6 +326,7 @@
 
   // ===================== streaming link =====================
   function createLink(cfgIn, rng) {
+    if (cfgIn && cfgIn.ofdm) return SDR.ofdm.createLink(cfgIn, rng);   // OFDM waveform: same streaming interface
     var cfg = withDefaults(cfgIn || {}), sps = cfg.sps, rx = cfg.rx, ch = cfg.channel;
     var C = constellationOf(cfg), kb = C.k, AMB = C.amb, dd = SDR.sync.ddDetector(C);
     var fr = buildFrame(cfg, rng);

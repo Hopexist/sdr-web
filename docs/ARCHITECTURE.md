@@ -28,6 +28,7 @@ js/
     equalizer.js SDR.eq       NLMS (T, T/2), CMA, zero-forcing
     coding.js    SDR.code     K = 7 rate-½ convolutional code, streaming Viterbi (hard / soft), block interleaver
     fixed.js     SDR.fixed    bit-true Q-format helpers, fixed-point FIR and Farrow (the fixed-point receiver)
+    ofdm.js      SDR.ofdm     OFDM link (N = 64, CP, pilots, LS / DFT channel estimate), same streaming interface
     qpsk.js      SDR.qpsk     frame builder, streaming link createLink → step / finish (any cfg.modulation)
   ber.js         SDR.ber      Monte Carlo sweep engine, stop rules, seeds, worker pool
   ber-worker.js               classic Web Worker running one sweep point (http(s) only)
@@ -40,7 +41,7 @@ js/
     controls.js  SDR.ui       sliders, selects, toggles, URL-hash state, runChunked
     page.js      SDR.page     the simulator-page scaffold (panel, readouts, plot cards, audio, sweeps)
     qpsk-controls.js          QPSK controls shared by the QPSK page and the BER curve editor
-    am-page.js  fm-page.js  qpsk-page.js  ber-page.js  index-page.js
+    am-page.js  fm-page.js  qpsk-page.js  ofdm-tab.js  ber-page.js  index-page.js
 ci/run-browser-tests.mjs      headless-Chrome CI runner (DevTools protocol, no npm)
 ci/screenshots.mjs            regenerates docs/img
 ```
@@ -160,7 +161,7 @@ equalizer can train on the known preamble.
 
 ## Tests and CI
 
-`tests.html` runs `js/tests.js` in the browser (292 checks) and writes `PASS n/n` into `<pre id="ci-result">`.
+`tests.html` runs `js/tests.js` in the browser (299 checks) and writes `PASS n/n` into `<pre id="ci-result">`.
 `.github/workflows/tests.yml` serves the folder with `python3 -m http.server`, then `ci/run-browser-tests.mjs`
 drives the preinstalled headless Chrome over the DevTools protocol: it waits for `PASS`, then loads every page and
 fails on any uncaught exception, console error, or the `data-error` attribute the error banner sets.

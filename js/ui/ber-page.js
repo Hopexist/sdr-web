@@ -74,6 +74,11 @@
     { name: 'BER vs word length', note: 'Real sync, 7 dB, every word length set at once (data, taps, NCO). The summary reports the shortest word within 0.1 dB of the 24-bit (floating-point) point; below it the SQNR and the NCO dead zone take over.',
       curves: function () { return [curve({ name: 'Fixed point, real sync', state: st({ ebn0: 7, phase: 30, cfo: 0.01, timing: 0.3, cfoMode: 'real', timingMode: 'real', carrierMode: 'real', frameMode: 'real', fxOn: true }),
         param: 'rx.fixed.word', values: '4, 5, 6, 7, 8, 9, 10, 12, 16, 24', stop: { minErrors: 300, maxBits: 1e6, maxSecondsPerPoint: 30 } })]; } },
+    { name: 'OFDM vs single carrier + LMS (3-tap severe)', note: 'Uncoded, QPSK, delays of 0/1/2 samples or symbols with a −21 dB null. OFDM never fails to train but loses its null subcarriers, so its BER falls slowly, like fading; LMS spreads the null over every symbol and wins at high SNR, but below ≈ 12 dB its training breaks down.',
+      curves: function () { var mp = { mpOn: true, mpPreset: 'severe', mpSpacing: '1' }; return [
+        curve({ name: 'OFDM, CP 16, real timing', state: st(Object.assign({ wave: 'ofdm', ofdmCp: 16, timingMode: 'real' }, mp)), values: '4:2:24', stop: { minErrors: 100, maxBits: 1e6, maxSecondsPerPoint: 20 } }),
+        curve({ name: 'Single carrier + LMS (15 taps)', state: st(Object.assign({ eq: 'lms', eqTaps: 15, eqMain: 6, eqMu: 0.05, carrierMode: 'real', frameMode: 'real' }, mp)), values: '4:2:24', stop: { minErrors: 100, maxBits: 1e6, maxSecondsPerPoint: 20 } }),
+        curve({ name: 'AWGN reference (single carrier)', values: '0:1:10', stop: { minErrors: 100, maxBits: 1e6, maxSecondsPerPoint: 20 } })]; } },
     { name: 'Coherent vs differential', note: 'Differential encoding doubles the BER (each symbol error hits two decisions): a small horizontal shift, ≈ 0.3–0.5 dB.',
       curves: function () { return [curve({ name: 'Coherent', values: '0:1:9' }), curve({ name: 'Differential', state: st({ diff: true }), values: '0:1:9' })]; } }
   ];
@@ -214,7 +219,7 @@
     all.forEach(function (x) { if (x.key && x.key in c.state) x.set(c.state[x.key], true); });
     var box = el('div', 'link-setup');
     box.appendChild(el('h3', 'grid-title', 'Link setup (same controls as the QPSK page)'));
-    box.appendChild(ui.group('Signal', Q.groups.signal));
+    box.appendChild(ui.group('Signal', [Q.c.wave, Q.c.ofdmCp].concat(Q.groups.signal)));
     box.appendChild(ui.group('Channel', Q.groups.channel));
     Q.sections.forEach(function (sx) { box.appendChild(ui.section(sx[0], sx[1], sx[2]).el); });
     box.appendChild(ui.group('Receiver', Q.groups.receiver));

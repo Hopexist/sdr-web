@@ -38,6 +38,16 @@
   SQNR readout. BER: a "Fixed-point word length" sweep parameter (every word at once) and the preset "BER vs word
   length", whose summary reports the shortest word within 0.1 dB of the 24-bit point.
 
+### OFDM
+- `SDR.ofdm` (js/digital/ofdm.js): N = 64, a user-set cyclic prefix, QPSK or 16-QAM per subcarrier, 8 pilots (common
+  phase), a training symbol for timing (cross-correlation, first path) and an LS channel estimate (DFT-denoised by
+  default, raw LS as an option), a one-tap equalizer; the same streaming `createLink` → `step` → `finish` shape, reached
+  through `SDR.qpsk.createLink` when `cfg.ofdm` is set, so the BER engine, workers and runChunked use it unchanged.
+  It reuses the multipath and fading channel stages (one sample per OFDM sample). Eb/N0 charges the CP energy.
+- Digital link page: Single carrier / OFDM tabs; the OFDM tab shows the equalized constellation, |Ĥ| vs the true |H|
+  per subcarrier and readouts. BER: a Waveform selector in the curve editor and the preset "OFDM vs single carrier +
+  LMS (3-tap severe)".
+
 ## 1.1.0 — Design and motion
 
 - New "instrument panel" design: dark-first with a matching light theme, one accent (scope cyan) plus lock / warning /

@@ -16,9 +16,9 @@ Plain HTML, CSS and JavaScript, with no install and no libraries.
 |---|---|
 | **AM** | Tone, two-tone, chirp or your own audio file; DSB-LC / DSB-SC; envelope vs coherent detection; hear the result; output SNR vs CNR with theory. |
 | **FM** | Set Δf and W and watch Carson's band and the Bessel sidebands J_n(β)²; discriminator or PLL demodulator; 75 µs emphasis; push the CNR down and *hear* the threshold clicks. |
-| **Digital link** (`qpsk.html`) | BPSK, QPSK, 8-PSK or 16-QAM (Gray, Es = 1) through a complete digital receiver: RRC matched filter, M-th-power CFO estimate, Gardner timing with a Farrow interpolator, decision-directed PLL, equalizers (NLMS, CMA, zero-forcing), preamble/pilot channel estimates, frame sync, an optional K = 7 convolutional code with hard or soft Viterbi decoding and a block interleaver, and a bit-true fixed-point mode for the matched filter, interpolator and PLL. Every stage can be **Real** or **Ideal**, and you see the constellation after each one. |
+| **Digital link** (`qpsk.html`) | BPSK, QPSK, 8-PSK or 16-QAM (Gray, Es = 1) through a complete digital receiver: RRC matched filter, M-th-power CFO estimate, Gardner timing with a Farrow interpolator, decision-directed PLL, equalizers (NLMS, CMA, zero-forcing), preamble/pilot channel estimates, frame sync, an optional K = 7 convolutional code with hard or soft Viterbi decoding and a block interleaver, a bit-true fixed-point mode for the matched filter, interpolator and PLL, and an **OFDM** tab (64 subcarriers, cyclic prefix, LS channel estimate, one-tap equalizer). Every stage can be **Real** or **Ideal**, and you see the constellation after each one. |
 | **BER** | Sweep any parameter (Eb/N0, ADC bits, loop bandwidth, Doppler…), watch points land on the theory curve with 95% confidence intervals, read off implementation loss, export CSV/JSON/PNG. Runs in a Web Worker pool when served over http. |
-| **Tests** | 292 checks run in your browser: DSP building blocks, noise scaling, noiseless loopbacks, sync loops locking, BER inside its confidence interval of theory. |
+| **Tests** | 299 checks run in your browser: DSP building blocks, noise scaling, noiseless loopbacks, sync loops locking, BER inside its confidence interval of theory. |
 
 Every run is reproducible from its seed, and "Copy link" puts the whole setup in the URL.
 Keyboard: `Space` run/play, `R` reset, `L` copy link, `T` theme, `?` for the list.
@@ -50,6 +50,9 @@ Numbers measured with the simulator itself (BER page presets and `tests.html`); 
 | K = 7 rate-½ code on QPSK: coding gain at 1e-4 (hard / soft Viterbi) | 2.76 dB / 4.84 dB (soft − hard = 2.08 dB) | ≈ 2 dB soft over hard |
 | Block Rayleigh (32 symbols per fade), BER at 6 dB: uncoded / soft / soft + 64 × 32 interleaver | 5.0e-2 / 7.0e-2 / 1.5e-4 (0 errors in 4e5 bits at 8 dB) | interleaving turns fades into diversity |
 | Fixed-point receiver (real sync, 7 dB): shortest word within 0.1 dB of 24-bit | 9 bits (7 bits: 0.33 dB, 6: 0.8 dB, 5: 2.0 dB) | ≈ 6 dB SQNR per bit; ±0.1 dB resolution (~300 errors per point) |
+| OFDM (N = 64, CP 16), 3-tap severe channel: CP ≥ channel span vs CP 1, no noise | 0 errors, EVM −63 dB vs ISI (EVM −6 dB) | no ISI once CP ≥ span |
+| OFDM in AWGN at 8 dB: BER vs single-carrier theory with the CP loss (0.97 dB) | 1.7e-3 vs 7.4e-4 (≈ 1.2 dB: channel-estimate noise) | estimate noise ≈ 19/64 of the data noise |
+| 3-tap severe, uncoded QPSK at 14 / 18 dB: OFDM vs single carrier + LMS | 5.0e-2 / 2.4e-2 vs 2.3e-2 / 6.6e-3 | OFDM loses the null subcarriers without coding |
 | QPSK, full real sync chain: loss at 1e-3 / 1e-4 | 0.10 dB / 0.14 dB | small, > 0 (loop jitter) |
 | Rayleigh fading: diversity slope | 0.98 decades/decade | 1 (0.999 over the same range) |
 | Rician K = 10 dB, BER at the test point | 6.98e-4 | 7.01e-4 |
@@ -77,7 +80,7 @@ preset 1 11.0 → 6.3 s, preset 2 13.1 → 6.5 s, preset 4 25.3 → 8.8 s, prese
 
 ## Tests
 
-Open `tests.html`. The banner should read **PASS 292 / 292**; the plots below it are demos to check by eye.
+Open `tests.html`. The banner should read **PASS 299 / 299**; the plots below it are demos to check by eye.
 
 CI runs the same page on every push: [.github/workflows/tests.yml](.github/workflows/tests.yml) serves the site,
 drives headless Chrome over the DevTools protocol ([ci/run-browser-tests.mjs](ci/run-browser-tests.mjs), no npm),
@@ -136,7 +139,8 @@ History: [CHANGELOG.md](CHANGELOG.md).
 ## Limitations and future work
 
 - Coding is one convolutional code (no puncturing, no turbo/LDPC); soft decoding uses unquantized max-log LLRs.
-- No OFDM (cyclic prefix, per-subcarrier equalization).
+- OFDM is uncoded and has no CFO or sampling-clock correction; its channel estimate comes from one training symbol
+  (pilots track only the common phase).
 - Fixed point covers the matched filter, CFO mixer, interpolator and PLL; the equalizer and channel estimators are still
   floating point.
 - Simulated signals only: loading real IQ recordings (`.wav` IQ or `.cu8`) is not supported yet.

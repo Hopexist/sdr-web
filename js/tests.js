@@ -676,6 +676,28 @@
       '5: ' + b5.toExponential(2) + ', 6: ' + b6.toExponential(2) + ', 7: ' + b7.toExponential(2) + ', float ' + fl.ber.toExponential(2));
   });
 
+  // ---------------- v1.2 D: OFDM ----------------
+  group('OFDM', function () {
+    var sev = SDR.channel.multipathPresets('severe');   // 3 taps at 0, 1, 2 samples: the channel spans 2 samples
+    function run(c, seed) { return SDR.qpsk.runLink(Object.assign({ nBits: 20000 }, c), SDR.rng.createRng(seed || 1)); }
+    ['qpsk', '16qam'].forEach(function (m) {
+      var r = run({ modulation: m, noise: false, ofdm: { cp: 16 } });
+      check('OFDM ' + SDR.mapping.constellation(m).label + ', noiseless loopback with real timing: 0 errors', r.errors === 0 && r.frameStart === r.trueStart, r.errors + ' errors, start ' + r.frameStart + '/' + r.trueStart);
+    });
+    var ok = run({ noise: false, channel: { multipath: { taps: sev } }, ofdm: { cp: 4 } });
+    check('3-tap severe, CP 4 ≥ channel span 2: no ISI (0 errors, EVM < −40 dB)', ok.errors === 0 && ok.evmDb < -40, ok.errors + ' errors, EVM ' + ok.evmDb.toFixed(1) + ' dB');
+    check('real timing locks on the first path (start = true start)', ok.frameStart === ok.trueStart, ok.frameStart + ' vs ' + ok.trueStart);
+    var hE = ok.traces.hEst, hT = ok.traces.hTrue, worst = 0;
+    ok.ofdm.data.forEach(function (sc) { worst = Math.max(worst, Math.abs(Math.hypot(hE.re[sc], hE.im[sc]) - Math.hypot(hT.re[sc], hT.im[sc]))); });
+    check('noiseless channel estimate: |Ĥ| matches the true |H| on every data subcarrier (< 0.01)', worst < 0.01, 'max error ' + worst.toExponential(2));
+    var short = run({ noise: false, channel: { multipath: { taps: sev } }, ofdm: { cp: 1 } });
+    check('CP 1 < channel span 2: measurable ISI penalty even without noise (errors, EVM > −20 dB)', short.errors > 0 && short.evmDb > -20, short.errors + ' errors, EVM ' + short.evmDb.toFixed(1) + ' dB');
+    var aw = run({ ebn0Db: 8, nBits: 200000, ofdm: { cp: 16 } }, 8), cl = aw.ofdm.cpLossDb;
+    var lo = SDR.theory.qpskAwgn(8 - cl), hi = SDR.theory.qpskAwgn(8 - cl - 1.5);
+    check('AWGN at 8 dB: BER between theory with the CP loss (' + cl.toFixed(2) + ' dB) and 1.5 dB worse (channel-estimate noise)', aw.ber >= lo && aw.ber <= hi,
+      'BER ' + aw.ber.toExponential(3) + ', bounds [' + lo.toExponential(2) + ', ' + hi.toExponential(2) + ']');
+  });
+
   // ---------------- Phase 4: streaming link, channel model, equalizers ----------------
   group('Streaming link', function () {
     var cfgs = [['default, 10 dB', { ebn0Db: 10, span: 10 }],
