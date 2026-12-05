@@ -6,7 +6,7 @@ A software-defined radio simulator that runs entirely in the browser: AM, FM and
 noise, fading, multipath and hardware impairments, and Monte Carlo BER curves checked against theory.
 Plain HTML, CSS and JavaScript, with no install and no libraries.
 
-**Live site:** _coming soon (GitHub Pages)_ <!-- TODO: replace with the Pages URL once it is live -->
+**Live site:** https://hopexist.github.io/sdr-web/
 
 ![QPSK page: the receiver's constellation at every stage](docs/img/qpsk-dark.jpg)
 
