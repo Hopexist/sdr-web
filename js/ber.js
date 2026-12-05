@@ -28,6 +28,7 @@
     'channel.timingSym': { label: 'Timing offset (symbols)', alias: 'timingSym' },
     'rx.eqMu': { label: 'Equalizer step μ', log: true, alias: 'eq.mu' },
     'rx.eqTaps': { label: 'Equalizer taps', alias: 'eq.taps' },
+    'rx.fixed.word': { label: 'Fixed-point word length (bits)', alias: 'fixed.word' },
     'rolloff': { label: 'RRC roll-off β' },
     'sps': { label: 'Samples per symbol' }
   };
@@ -163,6 +164,40 @@
     }
     return NaN;
   }
+  // Fixed-point word-length sweep: "shortest word within tolDb of floating point", decided with confidence intervals.
+  // Each point's BER maps to the QPSK Eb/N0 that gives it in theory; the longest word is the floating-point reference
+  // (16+ bits match floating point; see tests). Loss of word W = Eb(ref) − Eb(W). From the 95 % Wilson intervals of
+  // both points: upper = Eb(ref, low BER) − Eb(W, high BER), lower = Eb(ref, high BER) − Eb(W, low BER).
+  //   within: upper ≤ tol;  worse: lower > tol;  otherwise undecided.
+  // Walking down from the longest word, the answer is the last word that is "within" before the first "worse" (or the
+  // shortest, if all are within). Every compared point needs ≥ minErrors (100) errors; an undecided or under-sampled
+  // point gives { status: 'need', at: W, bitsPerPoint } instead: the bits per point that would make the decision.
+  function smallestWordWithin(results, tolDb, o) {
+    o = o || {};
+    var minErr = o.minErrors || 100, z = o.z || 1.96, Eb = SDR.theory.qpskEbn0ForBer;
+    var pts = results.filter(function (r) { return r && !r.skipped && isFinite(r.ber); }).sort(function (a, b) { return a.value - b.value; });
+    if (pts.length < 2) return { status: 'need', at: NaN, bitsPerPoint: NaN, reason: 'fewer than 2 points' };
+    var ref = pts[pts.length - 1];
+    function ci(r) { return SDR.theory.wilsonInterval(r.errors, r.bits, z); }
+    // Errors per point for a ±(margin/2) dB interval on each of two points: half-width ≈ z·s/√e dB, where s is the
+    // slope of Eb(BER) in dB per neper of BER (from theory, around this BER).
+    function bitsFor(r, margin) {
+      var b = Math.max(r.ber, 1e-9), s = Math.abs(Eb(b * 1.1) - Eb(b / 1.1)) / (2 * Math.log(1.1));
+      var e = Math.ceil(Math.pow(2 * z * s / Math.max(margin, 0.01), 2));
+      return Math.ceil(Math.max(e, minErr) / b);
+    }
+    if (ref.errors < minErr) return { status: 'need', at: ref.value, bitsPerPoint: Math.ceil(minErr / Math.max(ref.ber, 1e-9)), reason: 'reference has < ' + minErr + ' errors' };
+    var rc = ci(ref), best = ref.value;
+    for (var i = pts.length - 2; i >= 0; i--) {
+      var p = pts[i];
+      if (p.errors < minErr) return { status: 'need', at: p.value, bitsPerPoint: Math.ceil(minErr / Math.max(p.ber, 1e-9)), reason: p.value + ' bits has < ' + minErr + ' errors' };
+      var pc = ci(p), upper = Eb(Math.max(rc[0], 1e-12)) - Eb(pc[1]), lower = Eb(rc[1]) - Eb(Math.max(pc[0], 1e-12)), loss = Eb(ref.ber) - Eb(p.ber);
+      if (upper <= tolDb) { best = p.value; continue; }
+      if (lower > tolDb) return { status: 'ok', word: best, nextWord: p.value, nextLossDb: loss };   // nextWord: the first word that is worse
+      return { status: 'need', at: p.value, bitsPerPoint: Math.max(bitsFor(p, Math.abs(tolDb - loss)), bitsFor(ref, Math.abs(tolDb - loss))), reason: 'interval straddles ' + tolDb + ' dB' };
+    }
+    return { status: 'ok', word: best };
+  }
   // Implementation loss = required(sim) − required(theory), both found by the same interpolation.
   function implementationLoss(sim, theory, target) { return requiredEbN0(sim, target) - requiredEbN0(theory, target); }
   // Diversity slope: decades of BER per decade of SNR, least-squares over the upper half of the points
@@ -177,11 +212,16 @@
   }
 
   // ---------- theory ----------
+  // BPSK and QPSK share every per-bit closed form below; 8-PSK and 16-QAM have AWGN theory only (SDR.theory.berAwgn).
   // Which closed form fits a config: fading → Rayleigh/Rician (ideal CSI); carrier off + phase → static
   // phase error; differential → DE-QPSK; otherwise AWGN. ('none' when the channel has no noise.)
   function theoryKind(cfg) {
     var ch = cfg.channel || {};
     if (cfg.noise === false) return 'none';
+    if (cfg.coding && cfg.coding.mode && cfg.coding.mode !== 'off') return 'none';   // no closed form drawn for coded links
+    if (cfg.ofdm) return 'none';   // OFDM: CP energy and channel-estimate noise shift it off the single-carrier curve
+    var mod = cfg.modulation || 'qpsk', perBitQpsk = mod === 'qpsk' || mod === 'bpsk';
+    if (!perBitQpsk) return ch.fading || ch.multipath || (cfg.rx && cfg.rx.carrier === 'off' && ch.phaseDeg) ? 'none' : 'awgn';   // AWGN theory only
     if (ch.fading) return ch.fading.model === 'rician' ? 'rician' : 'rayleigh';
     if (cfg.rx && cfg.rx.carrier === 'off' && ch.phaseDeg) return 'phase';
     if (cfg.diff) return 'diff';
@@ -194,7 +234,7 @@
       case 'rician': return T.qpskRician(eb, ch.fading ? ch.fading.kDb : 10);
       case 'phase': return T.qpskPhaseError(eb, ((ch.phaseDeg || 0) * Math.PI) / 180);
       case 'diff': return T.dqpskAwgn(eb);
-      case 'awgn': return T.qpskAwgn(eb);
+      case 'awgn': return T.berAwgn(cfg.modulation || 'qpsk', eb);
       default: return NaN;
     }
   }
@@ -357,7 +397,7 @@
     getPath: getPath, setPath: setPath, clone: clone, parseValues: parseValues, deriveSeed: deriveSeed,
     pointTask: pointTask, runPointSync: runPointSync, pointCfg: pointCfg, sweepTask: sweepTask, belowFloor: belowFloor, floorRecord: floorRecord,
     requiredEbN0: requiredEbN0, implementationLoss: implementationLoss, diversitySlope: diversitySlope,
-    theoryKind: theoryKind, theoryBer: theoryBer, theoryCurve: theoryCurve,
+    theoryKind: theoryKind, theoryBer: theoryBer, theoryCurve: theoryCurve, smallestWordWithin: smallestWordWithin,
     CSV_COLUMNS: CSV_COLUMNS, toCSV: toCSV, toJSON: toJSON, fromJSON: fromJSON, createLibrary: createLibrary,
     canUseWorkers: canUseWorkers, createPool: createPool, estimateRemaining: estimateRemaining,
     analogPoint: analogPoint, analogTheory: analogTheory

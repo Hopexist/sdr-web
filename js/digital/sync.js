@@ -4,7 +4,7 @@
  * { fs Hz, loopBw Hz, zeta }); qpskDD(zr, zi) decision-directed detector (Kp = 1);
  * farrow(x, t samples, out) cubic interpolation; createTimingLoop / timingLoop(x, { sps, t0 samples, bnT, zeta, kp } |
  * { sps, ideal(k) }) Gardner TED with NCO strobe; gardnerKp(rolloff, sps, span) measured S-curve slope (per sample);
- * cfoFourthPower(x, { skip, maxN }) → { f cycles/sample }; lockStatus(err, { floor, lockVar }) → { locked, convergence }.
+ * cfoPower(x, { power, skip, maxN }) / cfoFourthPower → { f cycles/sample }; ddDetector(constellation); lockStatus(err, { floor, lockVar }) → { locked, convergence }.
  */
 (function () {
   'use strict';
@@ -33,9 +33,13 @@
 
   // Streaming PLL: { step(xr, xi) → { zr, zi, e, v, theta } (one sample), process(block), state }.
   // step() takes an optional error override (data-aided / joint use by the QPSK receiver).
+  // opts.phaseBits (fixed-point receiver): the phase accumulator θ and the frequency register (integrator) hold
+  // integer multiples of 2π/2^phaseBits (an NCO), wrapping like two's complement; quantization error power is kept.
   function createPll(opts) {
     var g = pllGains(opts), kp = g.kp, ki = g.ki, det = opts.detector;
-    var st = { theta: opts.theta0 || 0, integ: opts.fs ? (TWO_PI * (opts.f0 || 0)) / opts.fs : 0 };
+    var st = { theta: opts.theta0 || 0, integ: opts.fs ? (TWO_PI * (opts.f0 || 0)) / opts.fs : 0, qErr: 0, qN: 0 };
+    var PB = opts.phaseBits || 0, QS = PB ? TWO_PI / Math.pow(2, PB) : 0, trunc = opts.rounding === 'trunc';
+    function qz(v) { var k = v / QS; return (trunc ? Math.floor(k) : Math.floor(k + 0.5)) * QS; }
     var r = { zr: 0, zi: 0, e: 0, v: 0, theta: 0 };
     function rotate(xr, xi) {   // z = x·e^{−jθ} with the current θ (no update)
       var c = Math.cos(st.theta), s = Math.sin(st.theta);
@@ -44,9 +48,11 @@
     }
     function update(e) {
       st.integ += ki * e;
+      if (PB) st.integ = qz(st.integ);
       var v = st.integ + kp * e;
       r.e = e; r.v = v;
       st.theta += v;
+      if (PB) { var raw = st.theta; st.theta = qz(raw); st.qErr += (st.theta - raw) * (st.theta - raw); st.qN++; }
       if (st.theta > Math.PI) st.theta -= TWO_PI; else if (st.theta < -Math.PI) st.theta += TWO_PI;
       return r;
     }
@@ -101,9 +107,10 @@
     var br = new Float64Array(0), bi = new Float64Array(0), base = 0;
     var t = o.ideal ? o.ideal(0) : o.t0, k = 0, I = 0, pr = 0, pi = 0;
     var cur = { re: 0, im: 0 }, mid = { re: 0, im: 0 }, view = { re: null, im: null };
+    var interp = o.interp || farrow;   // o.interp: a replacement interpolator, e.g. the fixed-point Farrow
     function at(time, out) {   // farrow on the buffer (absolute time)
       view.re = br; view.im = bi;
-      return farrow(view, time - base, out);
+      return interp(view, time - base, out);
     }
     function run(final) {
       var yr = [], yi = [], mr = [], mi = [], tt = [], ee = [];
@@ -162,19 +169,23 @@
     return (kpCache[key] = (meanErr(d) - meanErr(-d)) / (2 * d));
   }
 
-  // Coarse CFO by the 4th-power method: x⁴ strips QPSK modulation (every point^4 = −1), leaving a
-  // line at 4Δf. Hann window, zero-padded FFT, log-parabolic interpolation between bins.
-  // o: { skip (samples to ignore at the start), maxN (acquisition window, default 2^14 samples) }.
-  // Returns { f (cycles/sample), peakDb }.
+  // Coarse CFO by the M-th power method: x^M strips M-PSK modulation (every point^M is the same constant),
+  // leaving a line at M·Δf. QPSK and 16-QAM use the 4th power (16-QAM's corner and diagonal points give
+  // E[x⁴] ≠ 0), 8-PSK the 8th, BPSK the 2nd. Hann window, zero-padded FFT, log-parabolic interpolation.
+  // o: { power (2 | 4 | 8, default 4), skip (samples to ignore at the start), maxN (window, default 2^14) }.
+  // Unambiguous range |Δf| < 1/(2·power) cycles/sample. Returns { f (cycles/sample), peakDb }.
   var CFO_WINDOW = 1 << 14;
-  function cfoFourthPower(x, o) {
-    var skip = (o && o.skip) || 0, N = Math.min(x.re.length - skip, (o && o.maxN) || CFO_WINDOW);
+  function cfoPower(x, o) {
+    var skip = (o && o.skip) || 0, N = Math.min(x.re.length - skip, (o && o.maxN) || CFO_WINDOW), P = (o && o.power) || 4;
     if (N < 16) return { f: 0, peakDb: -Infinity };
     var nfft = SDR.mathx.nextPow2(N) * 2, re = new Float64Array(nfft), im = new Float64Array(nfft);
     for (var i = 0; i < N; i++) {
       var a = x.re[skip + i], b = x.im[skip + i], sr = a * a - b * b, si = 2 * a * b; // z²
       var w = 0.5 - 0.5 * Math.cos((TWO_PI * i) / (N - 1));
-      re[i] = (sr * sr - si * si) * w; im[i] = 2 * sr * si * w;                     // z⁴
+      if (P === 2) { re[i] = sr * w; im[i] = si * w; continue; }
+      var qr = sr * sr - si * si, qi = 2 * sr * si;                                   // z⁴
+      if (P === 8) { var t = qr * qr - qi * qi; qi = 2 * qr * qi; qr = t; }           // z⁸
+      re[i] = qr * w; im[i] = qi * w;
     }
     SDR.fft.fft(re, im);
     var best = 0, bm = -1;
@@ -182,9 +193,17 @@
     function lg(k) { k = (k + nfft) % nfft; return 0.5 * Math.log(re[k] * re[k] + im[k] * im[k] + 1e-300); }
     var l = lg(best - 1), c = lg(best), r = lg(best + 1), den = l - 2 * c + r;
     var delta = den !== 0 ? (0.5 * (l - r)) / den : 0;
-    var f4 = (best + delta) / nfft;
-    if (f4 >= 0.5) f4 -= 1;
-    return { f: f4 / 4, peakDb: 10 * Math.log10(bm) };
+    var fP = (best + delta) / nfft;
+    if (fP >= 0.5) fP -= 1;
+    return { f: fP / P, peakDb: 10 * Math.log10(bm) };
+  }
+  function cfoFourthPower(x, o) { return cfoPower(x, Object.assign({}, o, { power: 4 })); }
+
+  // Decision-directed phase detector for any constellation C (SDR.mapping.constellation): angle(z·conj(d)),
+  // d = nearest point. Gain 1 rad/rad at high SNR. QPSK uses qpskDD (same result, no table lookup).
+  function ddDetector(C) {
+    if (C.name === 'qpsk') return qpskDD;
+    return function (zr, zi) { var d = C.slice(zr, zi); return Math.atan2(zi * d.re - zr * d.im, zr * d.re + zi * d.im); };
   }
 
   // Lock detection from the loop error: windowed variance V_k (32 symbols). Settled level = median of
@@ -207,5 +226,5 @@
   }
 
   SDR.sync = { pll: pll, createPll: createPll, loopGains: loopGains, qpskDD: qpskDD, farrow: farrow, timingLoop: timingLoop,
-    createTimingLoop: createTimingLoop, gardnerKp: gardnerKp, cfoFourthPower: cfoFourthPower, CFO_WINDOW: CFO_WINDOW, lockStatus: lockStatus };
+    createTimingLoop: createTimingLoop, gardnerKp: gardnerKp, cfoFourthPower: cfoFourthPower, cfoPower: cfoPower, ddDetector: ddDetector, CFO_WINDOW: CFO_WINDOW, lockStatus: lockStatus };
 })();

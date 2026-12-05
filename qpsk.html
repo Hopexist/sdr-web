@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>QPSK modem · sdr-web</title>
+<title>Digital link · sdr-web</title>
 <link rel="stylesheet" href="css/fonts.css">
 <link rel="stylesheet" href="css/style.css">
 <meta name="color-scheme" content="dark light">
@@ -12,9 +12,9 @@
 <script src="js/ui/icons.js"></script>
 </head>
 <body>
-<header><nav><a class="brand" href="index.html">sdr-web</a><a href="am.html">AM</a><a href="fm.html">FM</a><a href="qpsk.html" aria-current="page">QPSK</a><a href="ber.html">BER</a><a href="tests.html">Tests</a></nav></header>
+<header><nav><a class="brand" href="index.html">sdr-web</a><a href="am.html">AM</a><a href="fm.html">FM</a><a href="qpsk.html" aria-current="page">Digital</a><a href="ber.html">BER</a><a href="tests.html">Tests</a></nav></header>
 <main class="wide">
-<h1>QPSK: a complete digital link</h1>
+<h1>Digital link: BPSK to 16-QAM</h1>
 <div class="sim-layout">
   <aside id="controls" class="panel" aria-label="Simulation controls"></aside>
   <section class="plots" id="plots">
@@ -23,6 +23,54 @@
       <p><strong>QPSK and Gray coding.</strong> Each symbol carries two bits as one of four phases, (±1 ± j)/√2, normalized so
         the average symbol energy Es = 1. Gray coding puts bit pairs that differ in one bit next to each other, so the most
         likely mistake (to a neighbour, 90° away) costs one bit, not two. That gives the classic BER = Q(√(2·Eb/N0)).</p>
+      <p><strong>More bits per symbol.</strong> The Modulation selector swaps the constellation; everything else stays.
+        BPSK sends 1 bit per symbol, QPSK 2, 8-PSK 3 and 16-QAM 4, all scaled to Es = 1 and Gray-mapped, so each step up
+        packs the points closer: to reach a BER of 1e-4, 8-PSK needs 3.3 dB more Eb/N0 than QPSK and 16-QAM 3.8 dB more
+        (BPSK and QPSK need the same Eb/N0; QPSK just carries twice the bits). The receiver adapts: the coarse CFO estimate raises the signal to the M-th power (8th for
+        8-PSK, 4th for 16-QAM), the PLL slices against the chosen constellation, and the preamble (always QPSK) resolves
+        the 45° or 90° ambiguity. 16-QAM also needs the right amplitude for its inner/outer thresholds, so a
+        decision-directed AGC sets the scale first. Its outer points are also the first to be clipped by an ADC with
+        too little backoff, which QPSK barely notices.</p>
+      <p><strong>Channel coding.</strong> The rate-½ convolutional code (constraint length 7, generators 133 and 171
+        octal) sends two coded bits per information bit, each a parity of the last seven inputs, so every bit is spread
+        over 14 transmitted bits. The Viterbi decoder finds the most likely input path through the code's 64-state
+        trellis. Hard decoding first decides every bit and counts mismatches; soft decoding keeps each bit's
+        log-likelihood ratio, so a barely-wrong bit costs little, and gains about 2 dB more. Eb/N0 counts information
+        bits, so the coded link spends half its energy per channel bit (Es/N0 = Eb/N0 + 10·log10(k·½)). The code fixes
+        scattered errors, not bursts: a deep fade wipes out dozens of consecutive bits. The block interleaver writes coded
+        bits into a grid row by row and sends them column by column, so a burst lands as isolated errors after
+        deinterleaving. With fading, the soft decoder also weights each bit by |h|²: bits from a fade count for less.</p>
+      <p><strong>Coding without an interleaver can be worse than no coding.</strong> In block fading (one gain per 32
+        symbols) a deep fade wipes out about 64 consecutive coded bits, far more than the code can fix within its
+        ~35-bit memory, so the decoder makes a burst of errors. Meanwhile each coded bit carries only half the energy
+        (rate ½), so the bits outside fades are noisier too. The measured result: at 6 dB, soft decoding without an
+        interleaver gives 7.0e-2 against 5.0e-2 uncoded (2.6e-2 vs 2.3e-2 at 10 dB). With a 64 × 32 interleaver the same
+        code gives 1.5e-4 at 6 dB.</p>
+      <p><strong>Fixed point.</strong> Hardware (an FPGA or ASIC) has no floating point: every sample, coefficient and
+        register is an integer of a few bits that stands for int/2<sup>F</sup>. The "Fixed point" section makes the
+        receiver bit-true: the matched filter quantizes its taps and samples and accumulates exactly, the CFO mixer and
+        the Farrow interpolator round their outputs, and the PLL's phase accumulator is an NCO with 2<sup>N</sup> steps per
+        turn. Each block reports its SQNR against the same block in floating point. Every bit is worth about 6 dB of
+        SQNR; once the SQNR is well above the link's Es/N0 the BER no longer notices, which is why around 8 bits per word
+        is enough here. Two failure modes show up at short words: overflow (saturate clamps, wrap jumps to the other
+        end) and the NCO dead zone, where every loop update is smaller than half an LSB and the PLL stops moving.</p>
+      <p><strong>OFDM (the second tab).</strong> Instead of one fast stream of symbols, OFDM sends 64 slow ones side by side
+        on orthogonal subcarriers, built with one IFFT. Each symbol starts with a cyclic prefix: a copy of its own tail.
+        As long as the prefix is longer than the channel's echoes, the channel acts on every subcarrier as a single
+        complex gain H[k], so one division per subcarrier (a one-tap equalizer) replaces the long LMS equalizer. The
+        receiver times the frame on a known training symbol, estimates H[k] from it (least squares, then denoised by
+        keeping only the taps that fit inside the prefix), and tracks the common phase with 8 pilots. It pays twice in
+        AWGN. The prefix carries no new information, so charging its energy to the bits costs 10·log10(1 + CP/64) dB
+        (0.97 dB for CP 16; the "Eb/N0 counts CP energy" switch turns that accounting off). And the estimates are noisy:
+        at 8 dB, one training symbol plus pilot phase tracking cost another 1.2 dB over a genie that knows H (BER
+        2.95e-3 vs 7.5e-4 with ideal CSI, vs 1.9e-4 for single-carrier theory).</p>
+      <p><strong>Why uncoded OFDM loses to LMS on a spectral null.</strong> On "3-tap severe" a few subcarriers sit near
+        the −21 dB null and see almost no signal, so they carry about half their bits wrong at almost any SNR. The
+        average BER then falls slowly, like fading: 5.0e-2 at 14 dB and 2.4e-2 at 18 dB. A single-carrier LMS equalizer
+        spreads the null's damage over every symbol as a fixed SNR loss, so its BER keeps falling: 2.3e-2 and 6.6e-3
+        at the same points. The usual fix is a code with interleaving across subcarriers, which turns the lost
+        subcarriers into scattered errors the decoder can correct. This page's OFDM is uncoded, so that part is not
+        measured here.</p>
       <p><strong>RRC and the matched filter.</strong> Symbols are shaped by a root-raised-cosine pulse, and the receiver filters
         with the same pulse. Together they make a raised cosine, which is zero at every other symbol instant (no
         inter-symbol interference), and the matched filter maximizes SNR at the sampling instant. The roll-off β trades
@@ -88,11 +136,15 @@
 <script src="js/digital/sequences.js"></script>
 <script src="js/digital/sync.js"></script>
 <script src="js/digital/equalizer.js"></script>
+<script src="js/digital/coding.js"></script>
+<script src="js/digital/fixed.js"></script>
+<script src="js/digital/ofdm.js"></script>
 <script src="js/digital/qpsk.js"></script>
 <script src="js/audio.js"></script>
 <script src="js/ui/controls.js"></script>
 <script src="js/ui/page.js"></script>
 <script src="js/ui/qpsk-controls.js"></script>
 <script src="js/ui/qpsk-page.js"></script>
+<script src="js/ui/ofdm-tab.js"></script>
 </body>
 </html>

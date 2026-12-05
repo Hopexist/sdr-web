@@ -7,7 +7,7 @@
   'use strict';
   var SDR = (window.SDR = window.SDR || {});
   var ui = SDR.ui;
-  var DEFAULTS = { ebn0: 10, sps: 8, rolloff: 0.35, spanAuto: true, span: 16, nbits: 4000, diff: false, input: 'random', text: 'Hello, world!',
+  var DEFAULTS = { wave: 'sc', ofdmCp: 16, ofdmChargeCp: true, fxOn: false, fxDataW: 12, fxDataF: 9, fxTapW: 10, fxTapF: 9, fxPhaseW: 12, fxRound: 'round', fxOverflow: 'sat', mod: 'qpsk', code: 'off', ilOn: false, ilRows: 64, ilCols: 32, ebn0: 10, sps: 8, rolloff: 0.35, spanAuto: true, span: 16, nbits: 4000, diff: false, input: 'random', text: 'Hello, world!',
     noise: true, phase: 30, cfo: 0.01, timing: 0.3, drift: 0,
     fadeOn: false, fadeModel: 'rayleigh', fadeMode: 'jakes', fadeBlock: 64, fdTs: 0.001, kDb: 10,
     mpOn: false, mpPreset: 'mild', mpSpacing: 1, mpRms: 1, mpFade: false,
@@ -25,7 +25,20 @@
     }
 
     var c = {
-      ebn0: slider({ key: 'ebn0', label: 'Eb/N0', min: -2, max: 30, step: 0.5, unit: 'dB', value: DEFAULTS.ebn0, title: 'Energy per bit over noise density. Es/N0 = Eb/N0 + 3.01 dB for QPSK.' }),
+      mod: sel('mod', 'Modulation', [{ value: 'bpsk', label: 'BPSK (1 bit/symbol)' }, { value: 'qpsk', label: 'QPSK (2 bits/symbol)' },
+        { value: '8psk', label: '8-PSK (3 bits/symbol)' }, { value: '16qam', label: '16-QAM (4 bits/symbol)' }],
+        'Gray-mapped constellation with Es = 1. The preamble and pilots stay QPSK; the carrier loop is decision-directed for all.'),
+      wave: sel('wave', 'Waveform', [{ value: 'sc', label: 'Single carrier (RRC)' }, { value: 'ofdm', label: 'OFDM (N = 64)' }],
+        'OFDM: 64 subcarriers, cyclic prefix, training-symbol channel estimate and a one-tap equalizer (multipath delays in samples)'),
+      ofdmCp: slider({ key: 'ofdmCp', label: 'OFDM cyclic prefix', min: 0, max: 32, step: 1, unit: 'samples', value: DEFAULTS.ofdmCp, title: 'Must cover the channel span' }),
+      ofdmChargeCp: tog('ofdmChargeCp', 'Eb/N0 counts CP energy', 'OFDM: charge the cyclic prefix’s energy to each bit (off: only the useful part, as in single-carrier theory)'),
+      code: sel('code', 'Channel coding', [{ value: 'off', label: 'Off (uncoded)' }, { value: 'hard', label: 'Conv. K = 7, R = ½: hard Viterbi' },
+        { value: 'soft', label: 'Conv. K = 7, R = ½: soft Viterbi' }],
+        'Rate-½ convolutional code (133, 171 octal). Hard: decide bits first, then decode. Soft: decode the LLRs. Eb/N0 counts information bits.'),
+      ilOn: tog('ilOn', 'Block interleaver', 'Spread each burst of coded bits (a deep fade) across the frame so the decoder sees isolated errors'),
+      ilRows: slider({ key: 'ilRows', label: 'Interleaver rows', min: 2, max: 256, step: 1, value: DEFAULTS.ilRows, title: 'Written row by row: a burst up to this many coded bits is split up' }),
+      ilCols: slider({ key: 'ilCols', label: 'Interleaver columns', min: 2, max: 256, step: 1, value: DEFAULTS.ilCols, title: 'Read column by column: neighbours in a burst end up this many bits apart' }),
+      ebn0: slider({ key: 'ebn0', label: 'Eb/N0', min: -2, max: 30, step: 0.5, unit: 'dB', value: DEFAULTS.ebn0, title: 'Energy per bit over noise density. Es/N0 = Eb/N0 + 10·log10(bits per symbol): +3.01 dB for QPSK, +6.02 dB for 16-QAM.' }),
       sps: slider({ key: 'sps', label: 'Samples / symbol', min: 2, max: 16, step: 1, value: DEFAULTS.sps, title: 'Oversampling of the RRC-shaped signal' }),
       rolloff: slider({ key: 'rolloff', label: 'RRC roll-off β', min: 0.1, max: 1, step: 0.05, value: DEFAULTS.rolloff, title: 'Excess bandwidth: occupied band is (1 + β)·Rs' }),
       spanAuto: tog('spanAuto', 'Automatic filter span', 'Span ≥ 12 symbols, 16–20 for small roll-off (truncation ISI below −45 dB)'),
@@ -68,6 +81,15 @@
       adcOn: tog('adcOn', 'on', 'AGC, clipping and N-bit quantization of I and Q'),
       adcBits: slider({ key: 'adcBits', label: 'Bits', min: 2, max: 16, step: 1, value: DEFAULTS.adcBits, title: 'SQNR ≈ 6.02·N + 1.76 − backoff dB' }),
       adcBackoff: slider({ key: 'adcBackoff', label: 'Backoff', min: 0, max: 30, step: 0.5, unit: 'dB', value: DEFAULTS.adcBackoff, title: 'Below a full-scale sine; too little backoff clips the peaks' }),
+      // fixed point
+      fxOn: tog('fxOn', 'on', 'Bit-true fixed-point receiver: matched filter, CFO mixer, Farrow interpolator and PLL in integers'),
+      fxDataW: slider({ key: 'fxDataW', label: 'Data word (total bits)', min: 4, max: 24, step: 1, value: DEFAULTS.fxDataW, title: 'Samples through the matched filter, mixer, interpolator and PLL output (sign included)' }),
+      fxDataF: slider({ key: 'fxDataF', label: 'Data fraction bits', min: 1, max: 23, step: 1, value: DEFAULTS.fxDataF, title: 'LSB = 2^−F; the range is ±2^(W−1−F)' }),
+      fxTapW: slider({ key: 'fxTapW', label: 'Tap word (total bits)', min: 3, max: 24, step: 1, value: DEFAULTS.fxTapW, title: 'Matched-filter coefficients' }),
+      fxTapF: slider({ key: 'fxTapF', label: 'Tap fraction bits', min: 1, max: 24, step: 1, value: DEFAULTS.fxTapF, title: 'RRC taps are below 0.5, so W − 1 fraction bits use the whole word' }),
+      fxPhaseW: slider({ key: 'fxPhaseW', label: 'NCO phase accumulator bits', min: 4, max: 32, step: 1, value: DEFAULTS.fxPhaseW, title: 'PLL phase and frequency registers in units of 2π/2^bits; too few and small updates vanish (dead zone)' }),
+      fxRound: sel('fxRound', 'Rounding', [{ value: 'round', label: 'Round to nearest' }, { value: 'trunc', label: 'Truncate (floor)' }], 'Truncation is cheaper but biases every value down by half an LSB'),
+      fxOverflow: sel('fxOverflow', 'Overflow', [{ value: 'sat', label: 'Saturate' }, { value: 'wrap', label: 'Wrap (two\'s complement)' }], 'What happens past the largest value: clamp, or wrap to the other end'),
       // receiver
       cfoMode: mode('cfoMode', 'Coarse CFO', 'Real: 4th-power FFT estimate. Ideal: uses the true offset.'),
       timingMode: mode('timingMode', 'Timing recovery', 'Real: Gardner loop + cubic Farrow interpolator. Ideal: samples at the true instants.'),
@@ -88,7 +110,7 @@
     return {
       c: c,
       groups: {
-        signal: [c.ebn0, c.sps, c.rolloff, c.spanAuto, c.span, c.nbits, c.diff],
+        signal: [c.mod, c.code, c.ilOn, c.ilRows, c.ilCols, c.ebn0, c.sps, c.rolloff, c.spanAuto, c.span, c.nbits, c.diff],
         input: [c.input, c.text],
         channel: [c.noise, c.phase, c.cfo, c.timing, c.drift],
         receiver: [c.cfoMode, c.timingMode, c.eq, c.eqTaps, c.eqMain, c.eqMu, c.eqFrac, c.carrierMode, c.pilotEvery, c.frameMode, c.tBnT, c.cBnT, c.zeta]
@@ -98,9 +120,14 @@
         ['Phase noise', c.pnOn, [c.pnLw]],
         ['IQ imbalance', c.iqOn, [c.iqEps, c.iqPhi, c.iqCorrect]],
         ['DC offset', c.dcOn, [c.dcRel, c.dcAng, c.dcBlockOn, c.dcPole]],
-        ['ADC', c.adcOn, [c.adcBits, c.adcBackoff]]],
+        ['ADC', c.adcOn, [c.adcBits, c.adcBackoff]],
+        ['Fixed point', c.fxOn, [c.fxDataW, c.fxDataF, c.fxTapW, c.fxTapF, c.fxPhaseW, c.fxRound, c.fxOverflow]]],
       sync: function (s) {
         c.nbits.setDisabled(s.input === 'text');
+        c.diff.el.hidden = (s.mod || 'qpsk') !== 'qpsk';
+        c.ofdmCp.el.hidden = c.ofdmChargeCp.el.hidden = s.wave !== 'ofdm';
+        var coded = s.code && s.code !== 'off';
+        c.ilOn.el.hidden = !coded; c.ilRows.el.hidden = c.ilCols.el.hidden = !coded || !s.ilOn;
         c.text.el.hidden = s.input !== 'text';
         c.ebn0.setDisabled(!s.noise);
         c.span.setDisabled(s.spanAuto);
@@ -120,7 +147,9 @@
   function cfgFrom(s) {
     var mpTaps = SDR.channel.multipathPresets(s.mpPreset, { spacing: +s.mpSpacing, rmsDelay: s.mpRms });
     return {
-      nBits: Math.round(s.nbits), bits: s.input === 'text' ? SDR.qpsk.textToBits(s.text || ' ') : null, diff: s.diff,
+      modulation: s.mod || 'qpsk', nBits: Math.round(s.nbits),
+      ofdm: s.wave === 'ofdm' ? { N: 64, cp: Math.round(s.ofdmCp), timing: s.timingMode === 'ideal' ? 'ideal' : 'real', chargeCp: s.ofdmChargeCp } : null,
+      coding: s.code && s.code !== 'off' ? { mode: s.code, interleave: s.ilOn ? { rows: Math.round(s.ilRows), cols: Math.round(s.ilCols) } : null } : null, bits: s.input === 'text' ? SDR.qpsk.textToBits(s.text || ' ') : null, diff: s.diff,
       sps: Math.round(s.sps), rolloff: s.rolloff, span: s.spanAuto ? 'auto' : Math.round(s.span), ebn0Db: s.ebn0, noise: s.noise,
       pilotEvery: s.carrierMode === 'pilot' ? Math.round(s.pilotEvery) : 0,
       channel: {
@@ -134,7 +163,9 @@
       },
       rx: { cfo: s.cfoMode, timing: s.timingMode, carrier: s.carrierMode, frame: s.frameMode, timingBnT: s.tBnT, carrierBnT: s.cBnT, zeta: s.zeta,
         eq: s.eq, eqTaps: Math.round(s.eqTaps), eqMain: Math.round(s.eqMain), eqMu: s.eqMu, eqFractional: s.eqFrac,
-        dcBlock: s.dcOn && s.dcBlockOn ? s.dcPole : 0, iqCorrect: s.iqOn && s.iqCorrect }
+        dcBlock: s.dcOn && s.dcBlockOn ? s.dcPole : 0, iqCorrect: s.iqOn && s.iqCorrect,
+        fixed: s.fxOn ? { dataW: Math.round(s.fxDataW), dataF: Math.min(Math.round(s.fxDataF), Math.round(s.fxDataW) - 1), tapW: Math.round(s.fxTapW),
+          tapF: Math.round(s.fxTapF), phaseW: Math.round(s.fxPhaseW), rounding: s.fxRound, overflow: s.fxOverflow } : null }
     };
   }
 

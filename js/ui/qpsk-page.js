@@ -17,7 +17,7 @@
     readouts: [['ber', 'BER (errors / bits)'], ['theory', 'Theory BER'], ['evm', 'EVM'], ['esn0', 'Es/N0 from EVM / true'],
       ['cfo', 'CFO est / true (Rs)'], ['phase', 'Phase est / true'], ['timing', 'Timing est / true (sym)'], ['lock', 'Lock (timing, carrier)'],
       ['conv', 'Convergence (symbols)'], ['fade', 'Fading: min |h| / time < −10 dB'], ['eqr', 'Equalizer MSE / convergence'],
-      ['iqr', 'IRR before → after'], ['adcr', 'ADC SQNR / clip rate'], ['pil', 'Pilot overhead / frame efficiency']]
+      ['iqr', 'IRR before → after'], ['adcr', 'ADC SQNR / clip rate'], ['pil', 'Pilot overhead / frame efficiency'], ['codr', 'Coding: channel BER → decoded'], ['fxr', 'Fixed point SQNR: MF / interp. / PLL out · NCO rms']]
   });
   var lv = page.live, commit = page.commit;
   var Q = SDR.qpskControls.create({ onInput: lv.input, onChange: commit }), c = Q.c, cfgFrom = SDR.qpskControls.cfgFrom;
@@ -66,6 +66,7 @@
     page.section('ADC', c.adcOn, [c.adcBits, c.adcBackoff])
   ];
   page.group('Receiver', [c.cfoMode, c.timingMode, c.eq, c.eqTaps, c.eqMain, c.eqMu, c.eqFrac, c.carrierMode, c.pilotEvery, c.frameMode, c.tBnT, c.cBnT, c.zeta]);
+  secs.push(page.section('Fixed point', c.fxOn, [c.fxDataW, c.fxDataF, c.fxTapW, c.fxTapF, c.fxPhaseW, c.fxRound, c.fxOverflow]));
 
   function sync(s) {
     Q.sync(s);
@@ -155,13 +156,13 @@
 
   function draw(s, r, live) {
     var t = r.traces, sps = r.cfg.sps, D = SDR.filters.rrcTaps(r.cfg.rolloff, sps, r.cfg.span).groupDelay, i;
-    var decisionAnn = [{ type: 'vline', x: 0 }, { type: 'hline', y: 0 }];
-    var ideal = { type: 'scatter', x: [Math.SQRT1_2, -Math.SQRT1_2, -Math.SQRT1_2, Math.SQRT1_2], y: [Math.SQRT1_2, Math.SQRT1_2, -Math.SQRT1_2, -Math.SQRT1_2], radius: 4.5, color: '#888888' };
+    var Cm = SDR.qpsk.constellationOf(r.cfg), regions = decisionRegions(Cm), decisionAnn = regions.ann;
+    var ideal = { type: 'scatter', x: Array.from(Cm.re), y: Array.from(Cm.im), radius: 4.5, color: '#888888' };
     var rawScale = Math.sqrt(sps);   // raw samples have power 1/sps; scale to the symbol plane for display
     var raw = { re: Array.from(t.rx.re, function (v) { return v * rawScale; }), im: Array.from(t.rx.im, function (v) { return v * rawScale; }) };
 
     var errSym = new Set();
-    t.errorPositions.forEach(function (b) { errSym.add(b >> 1); });
+    t.channelErrorPositions.forEach(function (b) { errSym.add(Math.floor(b / Cm.k)); });   // coded: the raw channel-bit errors
     var ok = { x: [], y: [] }, bad = { x: [], y: [] };
     spread(t.payload.re.length, 3000).forEach(function (k) { var o = errSym.has(k) ? bad : ok; o.x.push(t.payload.re[k]); o.y.push(t.payload.im[k]); });
     var series = [];
@@ -170,6 +171,7 @@
     series.push({ type: 'scatter', x: ok.x, y: ok.y, radius: 1.5, alpha: 0.75, color: PAL[2] });
     series.push({ type: 'scatter', x: bad.x, y: bad.y, radius: 2.6, color: PAL[3] });
     series.push(ideal);
+    series = regions.lines.concat(series);
     pCon[7].setOptions({ annotations: decisionAnn });
     pCon[7].setData(series);
     if (live) { updateReadouts(s, r); return; }   // Live mode: decisions + readouts only, to keep frames cheap
@@ -183,7 +185,7 @@
     pCon[4].setOptions({ title: t.eqOut.re.length ? '5. After equalizer' : '5. Equalizer off' });
     pCon[5].setData(timeSeries(t.carrier.re, t.carrier.im, spread(t.carrier.re.length, 2500)));
     pCon[6].setOptions({ annotations: decisionAnn });
-    pCon[6].setData(timeSeries(t.payload.re, t.payload.im, spread(t.payload.re.length, 2500)).concat([ideal]));
+    pCon[6].setData(regions.lines.concat(timeSeries(t.payload.re, t.payload.im, spread(t.payload.re.length, 2500)), [ideal]));
 
     // Eye diagrams (carrier-corrected, nominal symbol grid)
     var cc = t.cfoCorrected, th = t.phaseEst, nT = Math.floor(3800 / (2 * sps + 2)), eI = { x: [], y: [] }, eQ = { x: [], y: [] }, M = r.channel.multipath ? r.channel.multipath.bulkDelay : 0;
@@ -291,13 +293,35 @@
     renderText(s, r);
   }
 
+  // Decision boundaries of a constellation: axis lines (BPSK, QPSK, 16-QAM thresholds at 0 and ±2/√10) as
+  // annotations; 8-PSK's radial boundaries at (p + ½)·45° as thin line series from the origin.
+  function decisionRegions(C) {
+    var t = 2 / Math.sqrt(10), lines = [];
+    if (C.name === 'bpsk') return { ann: [{ type: 'vline', x: 0 }], lines: lines };
+    if (C.name === '16qam') return { ann: [-t, 0, t].map(function (x) { return { type: 'vline', x: x }; }).concat([-t, 0, t].map(function (y) { return { type: 'hline', y: y }; })), lines: lines };
+    if (C.name === '8psk') {
+      var xs = [], ys = [];
+      for (var p = 0; p < 8; p++) { var a = (p + 0.5) * Math.PI / 4; xs.push(0, 1.8 * Math.cos(a), NaN); ys.push(0, 1.8 * Math.sin(a), NaN); }
+      lines.push({ type: 'line', x: xs, y: ys, color: '#888888', lineWidth: 1, alpha: 0.6, reveal: false });
+      return { ann: [], lines: lines };
+    }
+    return { ann: [{ type: 'vline', x: 0 }, { type: 'hline', y: 0 }], lines: lines };
+  }
+
   function fmtPct(v) { return (100 * v).toFixed(v < 0.01 ? 2 : 1) + ' %'; }
   function theoryFor(s) {
+    var m = s.mod || 'qpsk';
+    if (s.code && s.code !== 'off') return NaN;   // coded link: compare with the uncoded curve on the BER page
+    if (m !== 'qpsk' && m !== 'bpsk') return s.fadeOn || s.mpOn ? NaN : SDR.theory.berAwgn(m, s.ebn0);   // AWGN theory only
+    if (!s.fadeOn && m === 'bpsk') return SDR.theory.bpskAwgn(s.ebn0);
     if (s.fadeOn && s.fadeModel === 'rician') return SDR.theory.qpskRician(s.ebn0, s.kDb);
     if (s.fadeOn) return SDR.theory.qpskRayleigh(s.ebn0);
     return s.diff ? SDR.theory.dqpskAwgn(s.ebn0) : SDR.theory.qpskAwgn(s.ebn0);
   }
-  function theoryLabel(s) { return s.fadeOn ? (s.fadeModel === 'rician' ? ' (Rician, ideal CSI)' : ' (Rayleigh, ideal CSI)') : s.diff ? ' (DE-QPSK)' : ''; }
+  function theoryLabel(s) {
+    var m = s.mod || 'qpsk', name = SDR.mapping.constellation(m).label;
+    return s.fadeOn ? (s.fadeModel === 'rician' ? ' (' + name + ', Rician, ideal CSI)' : ' (' + name + ', Rayleigh, ideal CSI)') : s.diff ? ' (DE-QPSK)' : m === 'qpsk' ? '' : ' (' + name + ', AWGN)';
+  }
 
   function fadeStats(r) {
     var h = r.traces.hTrue, n = h.re.length, min = Infinity, below = 0, cnt = 0;
@@ -311,9 +335,9 @@
     function wrap1(v) { return v - Math.floor(v); }
     page.setReadouts({
       ber: r.errors + ' / ' + n + ' = ' + (r.ber ? r.ber.toExponential(2) : '0'),
-      theory: s.noise ? th.toExponential(2) + theoryLabel(s) : '0 (no noise)',
+      theory: !s.noise ? '0 (no noise)' : isFinite(th) ? th.toExponential(2) + theoryLabel(s) : 'no closed form here',
       evm: isFinite(r.evm) ? fmtPct(r.evm) + ' (' + r.evmDb.toFixed(1) + ' dB)' : '–',
-      esn0: (isFinite(r.esn0EstDb) ? r.esn0EstDb.toFixed(1) : '–') + ' / ' + (s.noise ? SDR.channel.esn0Db(s.ebn0, 2).toFixed(1) : '∞') + ' dB',
+      esn0: (isFinite(r.esn0EstDb) ? r.esn0EstDb.toFixed(1) : '–') + ' / ' + (s.noise ? SDR.channel.esn0Db(s.ebn0, SDR.qpsk.bitsPerSymbol(r.cfg)).toFixed(1) : '∞') + ' dB',
       cfo: r.est.cfoRs.toFixed(4) + ' / ' + r.truth.cfoRs.toFixed(4),
       phase: (r.est.phase / DEG).toFixed(1) + '° / ' + (r.truth.phase / DEG).toFixed(1) + '°',
       timing: wrap1(r.est.timingSym).toFixed(3) + ' / ' + wrap1(r.truth.timingSym).toFixed(3),
@@ -323,7 +347,10 @@
       eqr: r.eq ? r.eq.mseDb.toFixed(1) + ' dB / ' + r.eq.convergence + ' sym' : '–',
       iqr: ch.iq ? ch.iq.irrBeforeDb.toFixed(1) + ' → ' + ch.iq.irrAfterDb.toFixed(1) + ' dB' : '–',
       adcr: ch.adc ? ch.adc.sqnrDb.toFixed(1) + ' dB / ' + fmtPct(ch.adc.clipRate) : '–',
-      pil: r.pilots.count ? fmtPct(r.pilots.overhead) + ' / ' + fmtPct(r.pilots.efficiency) : 'no pilots / ' + fmtPct(r.pilots.efficiency)
+      pil: r.pilots.count ? fmtPct(r.pilots.overhead) + ' / ' + fmtPct(r.pilots.efficiency) : 'no pilots / ' + fmtPct(r.pilots.efficiency),
+      fxr: r.fixed ? [r.fixed.mfSqnrDb, r.fixed.interpSqnrDb, r.fixed.pllOutSqnrDb].map(function (v) { return isFinite(v) ? v.toFixed(1) : v > 0 ? '∞' : '–'; }).join(' / ') +
+        ' dB · ' + (isFinite(r.fixed.ncoPhaseRmsDeg) ? r.fixed.ncoPhaseRmsDeg.toPrecision(2) + '°' : '–') : '–',
+      codr: r.coding ? r.coding.rawBer.toExponential(2) + ' → ' + (r.errors ? r.ber.toExponential(2) : '0') + (r.coding.interleave ? ' (interleaved)' : '') : '–'
     });
     page.setExplain(status(s, r, th, fs));
     // Losing lock (or falling past BER 1e-2) glitches the explanation line and shakes the status chip once.
@@ -337,7 +364,7 @@
     var lk = r.lock, n = r.bitsTx.length, ch = r.channel;
     if (r.corrPeak < 0.5) return 'Frame sync failed: the preamble was not found (correlation peak ' + r.corrPeak.toFixed(2) + '). Check the loops, equalizer and channel above.';
     if (ch.adc && ch.adc.clipRate > 0.005) return 'Clipping: ' + (100 * ch.adc.clipRate).toFixed(1) + '% of ADC samples hit full scale (SQNR ' + ch.adc.sqnrDb.toFixed(1) + ' dB). Increase the backoff.';
-    if (ch.adc && ch.adc.sqnrDb < SDR.channel.esn0Db(s.ebn0, 2) - 10 * Math.log10(s.sps) + 6 && s.noise) return 'ADC resolution limits the link: SQNR ' + ch.adc.sqnrDb.toFixed(1) + ' dB is close to the per-sample SNR. Add bits or reduce backoff.';
+    if (ch.adc && ch.adc.sqnrDb < SDR.channel.esn0Db(s.ebn0, SDR.qpsk.bitsPerSymbol(r.cfg)) - 10 * Math.log10(s.sps) + 6 && s.noise) return 'ADC resolution limits the link: SQNR ' + ch.adc.sqnrDb.toFixed(1) + ' dB is close to the per-sample SNR. Add bits or reduce backoff.';
     if (r.eq && s.mpOn && s.mpPreset === 'severe' && r.errors) return 'Deep spectral null: every linear equalizer pays here (MSE ' + r.eq.mseDb.toFixed(1) + ' dB). ' + (s.eq === 'zf' ? 'Zero-forcing inverts the null and amplifies the noise there; LMS (MMSE) does better.' : 'LMS trades some residual ISI for less noise boost; switch to ZF to see it get worse.');
     if (r.eq && (r.eq.mseDb > -8 || r.eq.convergence > 0.6 * r.traces.eqMse.length)) return 'Equalizer not converged (MSE ' + r.eq.mseDb.toFixed(1) + ' dB): increase μ or the number of taps.';
     if (s.mpOn && s.eq === 'off' && r.errors) return 'Multipath ISI with no equalizer: turn on LMS, CMA or ideal ZF.';
@@ -351,6 +378,8 @@
     if (s.carrierMode === 'off' && Math.abs(s.phase) > 0.5) return 'Carrier recovery off: the constellation stays rotated by the channel phase, and BER follows the static-phase-error curve.';
     if (!s.noise) return r.errors ? r.errors + ' errors without noise: residual offsets or ISI are breaking decisions.' : 'No noise: locked and error-free.';
     var ci = SDR.theory.wilsonInterval(r.errors, n);
+    if (r.fixed && s.carrierMode === 'real' && !(r.fixed.pllOutSqnrDb < Infinity)) return 'NCO dead zone: with ' + r.fixed.formats.phaseW + ' phase bits every PLL update is smaller than half an LSB, so the phase never moves. Add NCO bits.';
+    if (!isFinite(th)) return 'Locked. No closed-form BER for this modulation on this channel; compare runs on the BER page.';
     if (th >= ci[0] && th <= ci[1]) return 'Locked, BER matches theory' + theoryLabel(s) + ' (theory inside the 95% interval of this frame).';
     if (r.ber > th) return 'Locked, but BER is ' + (r.ber / th).toFixed(1) + '× theory' + theoryLabel(s) + ': implementation loss from loop jitter, channel estimation or residual offsets.';
     return 'Locked; BER below theory in this frame (few bits: use "Quick BER check" for a tighter estimate).';

@@ -1,5 +1,5 @@
 /**
- * @file SDR.qpsk — the QPSK link (pure). Depends on SDR.cx, SDR.fft, SDR.filters, SDR.mapping, SDR.seq, SDR.sync,
+ * @file SDR.qpsk — the digital link (pure; named for its first modulation, cfg.modulation picks BPSK…16-QAM). Depends on SDR.cx, SDR.fft, SDR.filters, SDR.mapping, SDR.seq, SDR.sync,
  * SDR.channel, SDR.eq.
  * createLink(cfg, rng) → { step(nSymbols) → { done, progress, errors, bits }, finish() → result, done }: the streaming link
  * (transmitter → channel → receiver, state carried between blocks). runLink(cfg, rng) = loop over step() + finish().
@@ -15,6 +15,8 @@
   var TRACE_SAMPLES = 60000; // sample-rate traces (tx, rx, mf, …) keep at most this many samples
 
   var DEFAULTS = {
+    modulation: 'qpsk',   // 'bpsk' | 'qpsk' | '8psk' | '16qam' (SDR.mapping); the preamble and pilots stay QPSK
+    coding: null,         // { mode: 'off' | 'hard' | 'soft', interleave: null | { rows, cols } } (SDR.code, K = 7, R = 1/2)
     nBits: 4000, bits: null, diff: false, sps: 8, rolloff: 0.35, span: 'auto', leadSymbols: 512,
     ebn0Db: 10, noise: true, pilotEvery: 0, blockSymbols: 256,
     channel: {
@@ -32,7 +34,10 @@
       //          'off' | 'preamble' (LS estimate from the preamble) | 'pilot' (pilot-aided, linear interpolation)
       eq: 'off', eqTaps: 11, eqMain: 5, eqMu: 0.05, eqFractional: false, eqTrainPasses: 4,   // eq: off | lms | cma | zf
       dcBlock: 0,        // DC-blocker pole (0 = off), e.g. 0.999
-      iqCorrect: false
+      iqCorrect: false,
+      agc: 'auto',       // symbol-rate decision-directed AGC before decisions: 'auto' (on for 16-QAM) | true | false
+      fixed: null        // fixed-point datapath (SDR.fixed): { word } sets every word length at once, or explicit
+                         // { dataW, dataF, tapW, tapF, phaseW, muBits, rounding: 'round' | 'trunc', overflow: 'sat' | 'wrap' }
     }
   };
 
@@ -41,7 +46,35 @@
     c.channel = Object.assign({}, DEFAULTS.channel, cfg.channel);
     c.rx = Object.assign({}, DEFAULTS.rx, cfg.rx);
     if (c.span === 'auto' || !c.span) c.span = SDR.filters.rrcAutoSpan(c.rolloff);
+    if (c.modulation !== 'qpsk') c.diff = false;   // differential encoding is QPSK-only
     return c;
+  }
+  // Resolve rx.fixed: `word` W gives data Q(W, W−3) (range ±4: noisy MF-output peaks; ±2 clipped them, capping the
+  // MF SQNR at 55 dB), taps Q(W, W−1) (RRC taps < 0.5),
+  // a W-bit NCO phase accumulator and W−2 bits of interpolator μ; explicit fields override.
+  function fixedOf(rx) {
+    var f = rx && rx.fixed;
+    if (!f) return null;
+    // `word` (the BER sweep's "rx.fixed.word") wins over explicit fields, so a sweep can move every word length at once.
+    var w = f.word || 16, dW = f.word || f.dataW || w, tW = f.word || f.tapW || w;
+    return { data: { W: dW, F: !f.word && f.dataF !== undefined ? f.dataF : dW - 3 }, taps: { W: tW, F: !f.word && f.tapF !== undefined ? f.tapF : tW - 1 },
+      phaseW: f.word || f.phaseW || w, muBits: f.word ? Math.max(2, dW - 2) : f.muBits || Math.max(2, dW - 2),
+      o: { rounding: f.rounding || 'round', overflow: f.overflow || 'sat' } };
+  }
+  function constellationOf(cfg) { return SDR.mapping.constellation(cfg.modulation || 'qpsk'); }
+  // Bits per channel symbol for the Eb/N0 → Es/N0 conversion (SDR.channel.esn0Db): k = log2(M).
+  // With coding, Eb counts information bits: k·R, R = 1/2. This feeds the one Eb/N0 → Es/N0 conversion.
+  function codingOf(cfg) { return cfg.coding && cfg.coding.mode && cfg.coding.mode !== 'off' ? cfg.coding : null; }
+  function bitsPerSymbol(cfg) { return constellationOf(cfg).k * (codingOf(cfg) ? SDR.code.RATE : 1); }
+  // The QPSK preamble (and the QPSK lead-in) for a constellation: on 16-QAM's corner ring (amplitude √1.8) for
+  // 16-QAM, unit amplitude otherwise. Unit-amplitude QPSK pulls 16-QAM's decision-directed PLL towards the
+  // (±3 ± j)/√10 points, which share that amplitude 26.6° away. energy = Σ|P|² normalizes every use.
+  function ringOf(C) { return C.name === '16qam' ? 3 * Math.sqrt(0.2) : 1; }
+  function preambleOf(C) {
+    var p = SDR.seq.preamble(PRE_LEN), g = ringOf(C);
+    if (g !== 1) { p = { re: p.re.map(function (v) { return v * g; }), im: p.im.map(function (v) { return v * g; }) }; }
+    p.energy = PRE_LEN * g * g;
+    return p;
   }
 
   function textToBits(str) {
@@ -86,11 +119,24 @@
   // closing pilot after the last data symbol, so every data symbol sits between two pilots.
   function buildFrame(cfg, rng) {
     if (cfg.span === 'auto' || !cfg.span) cfg = withDefaults(cfg);
-    var bits = cfg.bits ? Uint8Array.from(cfg.bits) : rng.randomBits(2 * Math.max(1, Math.round(cfg.nBits / 2)));
-    if (bits.length % 2) { var b2 = new Uint8Array(bits.length + 1); b2.set(bits); bits = b2; } // pad to whole symbols
-    var pre = SDR.seq.preamble(PRE_LEN), map = SDR.mapping;
-    var lead = map.qpskMap(rng.randomBits(2 * cfg.leadSymbols));
-    var data = cfg.diff ? map.diffEncode(bits, map.quadrant(pre.re[PRE_LEN - 1], pre.im[PRE_LEN - 1])) : map.qpskMap(bits);
+    var C = constellationOf(cfg), k = C.k, cod = codingOf(cfg), coded = null;
+    var bits = cfg.bits ? Uint8Array.from(cfg.bits) : cod ? rng.randomBits(Math.max(1, Math.round(cfg.nBits))) : rng.randomBits(k * Math.max(1, Math.round(cfg.nBits / k)));
+    if (cod) {   // info bits → K = 7 encoder (+ tail) → block interleaver → padded to whole symbols
+      coded = SDR.code.encode(bits);
+      if (cod.interleave) coded = SDR.code.interleave(coded, cod.interleave.rows, cod.interleave.cols);
+    }
+    var chBits = coded || bits;
+    if (chBits.length % k) { var b2 = new Uint8Array(chBits.length + k - chBits.length % k); b2.set(chBits); chBits = b2; } // pad to whole symbols
+    if (!cod) bits = chBits;
+    var pre = preambleOf(C), map = SDR.mapping;
+    // Lead-in (acquisition filler before the preamble): QPSK phases for every modulation except BPSK, which keeps
+    // BPSK so its 2nd-power CFO line stays pure. For 16-QAM the QPSK points sit on the corner ring (amplitude √1.8):
+    // equal-amplitude points give the decision-directed PLL a clean pull-in, while unit-amplitude QPSK would
+    // false-lock 26.6° off onto 16-QAM's (±3 ± j)/√10 ring, which has the same amplitude.
+    var LC = C.name === 'bpsk' ? C : map.constellation('qpsk'), lead = LC.map(rng.randomBits(LC.k * cfg.leadSymbols));
+    var ring = ringOf(C);
+    if (ring !== 1) for (var li = 0; li < lead.re.length; li++) { lead.re[li] *= ring; lead.im[li] *= ring; }
+    var data = cfg.diff ? map.diffEncode(chBits, map.quadrant(pre.re[PRE_LEN - 1], pre.im[PRE_LEN - 1])) : C.map(chBits);
     var nData = data.re.length, P = cfg.pilotEvery | 0, slots = data, mask = new Uint8Array(nData);
     if (P >= 2) {
       var sr = [], si = [], mk = [], d = 0;
@@ -100,10 +146,10 @@
       if (!mk[mk.length - 1]) { sr.push(PILOT.re); si.push(PILOT.im); mk.push(1); }
       slots = { re: Float64Array.from(sr), im: Float64Array.from(si) }; mask = Uint8Array.from(mk);
     }
-    var tail = map.qpskMap(rng.randomBits(2 * (cfg.span + 4)));      // guard: flushes filter tails past the data
+    var tail = C.map(rng.randomBits(k * (cfg.span + 4)));      // guard: flushes filter tails past the data
     var syms = concat([lead, pre, slots, tail]);
     var nPilots = 0; for (i = 0; i < mask.length; i++) nPilots += mask[i];
-    return { syms: syms, bits: bits, pay: data, nPay: nData, preStart: cfg.leadSymbols, slots: mask.length, pilotMask: mask, nPilots: nPilots };
+    return { syms: syms, bits: bits, chBits: chBits, nCoded: coded ? 2 * (bits.length + SDR.code.TAIL) : 0, pay: data, nPay: nData, preStart: cfg.leadSymbols, slots: mask.length, pilotMask: mask, nPilots: nPilots };
   }
 
   // Batch transmitter (Phase 3 reference path).
@@ -124,11 +170,11 @@
     list.push({ type: 'timing', sym: ch.timingSym, sps: sps }, { type: 'drift', ppm: ch.driftPpm }, { type: 'cfo', fRs: ch.cfoRs, sps: sps });
     if (ch.phaseNoise) list.push({ type: 'phasenoise', linewidthTs: ch.phaseNoise, sps: sps });
     list.push({ type: 'phase', deg: ch.phaseDeg });
-    if (cfg.noise) list.push({ type: 'awgn', ebn0Db: cfg.ebn0Db, bitsPerSymbol: 2, sps: sps });
+    if (cfg.noise) list.push({ type: 'awgn', ebn0Db: cfg.ebn0Db, bitsPerSymbol: bitsPerSymbol(cfg), sps: sps });
     if (ch.iq) list.push({ type: 'iq', epsDb: ch.iq.epsDb, phiDeg: ch.iq.phiDeg });
     if (ch.dc) list.push({ type: 'dc', rel: ch.dc.rel, angleDeg: ch.dc.angleDeg, rmsRef: 1 / sps });
     if (ch.adc) list.push({ type: 'adc', bits: ch.adc.bits, backoffDb: ch.adc.backoffDb,
-      nominalPower: 1 / sps + (cfg.noise ? Math.pow(10, -SDR.channel.esn0Db(cfg.ebn0Db, 2) / 10) : 0) });
+      nominalPower: 1 / sps + (cfg.noise ? Math.pow(10, -SDR.channel.esn0Db(cfg.ebn0Db, bitsPerSymbol(cfg)) / 10) : 0) });
     return list;
   }
 
@@ -280,7 +326,9 @@
 
   // ===================== streaming link =====================
   function createLink(cfgIn, rng) {
+    if (cfgIn && cfgIn.ofdm) return SDR.ofdm.createLink(cfgIn, rng);   // OFDM waveform: same streaming interface
     var cfg = withDefaults(cfgIn || {}), sps = cfg.sps, rx = cfg.rx, ch = cfg.channel;
+    var C = constellationOf(cfg), kb = C.k, AMB = C.amb, dd = SDR.sync.ddDetector(C);
     var fr = buildFrame(cfg, rng);
     var rrc = SDR.filters.rrcTaps(cfg.rolloff, sps, cfg.span), D = rrc.groupDelay;
     var chain = SDR.channel.createChain(channelList(cfg), { rng: rng });
@@ -291,8 +339,20 @@
     var mpSt = chain.stages.multipath, fadeSt = chain.stages.fading, pnSt = chain.stages.phasenoise, adcSt = chain.stages.adc, iqSt = chain.stages.iq;
     var M = mpSt ? mpSt.bulkDelay : 0;
     var txFir = SDR.filters.createUpFir(rrc.taps, sps), mf = SDR.filters.createFir(rrc.taps);
+    // Fixed-point datapath: matched filter (taps + data), CFO mixer output, Farrow interpolator, PLL phase accumulator
+    // and PLL output, each quantized to its Q-format; per-block quantization noise is measured against floating point.
+    var fx = fixedOf(rx), FX = SDR.fixed, fxNoise = fx ? { interp: new FX.Noise(), nco: new FX.Noise(), pllOut: new FX.Noise() } : null;
+    if (fx) mf = FX.createFir(rrc.taps, fx.taps, fx.data, fx.data, fx.o);
+    function qd(v) { return FX.toReal(FX.quantize(v, fx.data, fx.o), fx.data); }
+    var fxRef = { re: 0, im: 0 };
+    function fxInterp(view, t, out) {
+      FX.farrow(view, t, out, fx.data, fx.muBits, fx.o);
+      SDR.sync.farrow(view, t, fxRef);
+      fxNoise.interp.add(fxRef.re, out.re); fxNoise.interp.add(fxRef.im, out.im);
+      return out;
+    }
     var dcb = rx.dcBlock ? SDR.filters.createDcBlocker(rx.dcBlock) : null, iqc = rx.iqCorrect ? createIqCorrector() : null;
-    var pre = SDR.seq.preamble(PRE_LEN);
+    var pre = preambleOf(C), PE = pre.energy;
 
     // ---- truth (genie) ----
     var ratio = 1 + ch.driftPpm * 1e-6, fTrue = ch.cfoRs / sps, phi = (ch.phaseDeg * Math.PI) / 180;
@@ -323,6 +383,7 @@
       for (var i = 0; i < L; i++) {
         var c = Math.cos(w * (nMix + i)), s = Math.sin(w * (nMix + i));
         yr[i] = x.re[i] * c - x.im[i] * s; yi[i] = x.re[i] * s + x.im[i] * c;
+        if (fx) { yr[i] = qd(yr[i]); yi[i] = qd(yi[i]); }
       }
       nMix += L;
       return { re: yr, im: yi };
@@ -332,7 +393,7 @@
       for (var i = 0; i < x.re.length; i++) acq.push(x.re[i], x.im[i]);
       if (acq.re.n < ACQ && !final) return null;
       cfoReady = true;
-      fHat = SDR.sync.cfoFourthPower(acq.view(), { skip: 2 * D }).f;
+      fHat = SDR.sync.cfoPower(acq.view(), { skip: 2 * D, power: C.power }).f;
       return mix(acq.view());
     }
 
@@ -351,8 +412,8 @@
 
     // ---- 3. timing ----
     var kp = SDR.sync.gardnerKp(cfg.rolloff, sps, cfg.span);
-    var timing = SDR.sync.createTimingLoop(rx.timing === 'ideal' ? { sps: sps, ideal: tTrue } :
-      { sps: sps, t0: 2 * D + M, bnT: rx.timingBnT, zeta: rx.zeta, kp: kp });
+    var timing = SDR.sync.createTimingLoop(Object.assign(rx.timing === 'ideal' ? { sps: sps, ideal: tTrue } :
+      { sps: sps, t0: 2 * D + M, bnT: rx.timingBnT, zeta: rx.zeta, kp: kp }, fx ? { interp: fxInterp } : {}));
 
     // ---- 4. equalizer + carrier / channel estimate ----
     var eqMode = rx.eq, early = eqMode === 'lms' || rx.carrier === 'preamble' || rx.carrier === 'pilot';
@@ -362,7 +423,19 @@
       if (eqMode === 'zf') eo.taps = SDR.eq.zfTaps(chanSym(0).cs, chanSym(0).cm, eo);
       eq = SDR.eq.create(eo); lat = eo.mainTap;
     }
-    var pll = rx.carrier === 'real' ? SDR.sync.createPll({ gains: SDR.sync.loopGains(rx.carrierBnT, rx.zeta, 1), detector: SDR.sync.qpskDD }) : null;
+    var pll = rx.carrier === 'real' ? SDR.sync.createPll({ gains: SDR.sync.loopGains(rx.carrierBnT, rx.zeta, 1), detector: dd,
+      phaseBits: fx ? fx.phaseW : 0, rounding: fx ? fx.o.rounding : 'round' }) : null;
+    // AGC on the payload, before decisions: multi-level constellations (16-QAM) need the right scale for their
+    // inner/outer thresholds; PSK decisions do not, so 'auto' turns it on for 16-QAM only. The gain starts from the
+    // preamble's amplitude (|Σ y·conj(P)|/64, |P| = 1, so it is data-aided) and then tracks decision-directed on
+    // data symbols only: g ← g·(1 + μ·Re{(d − y)·conj(y)}/|y|²), y = g·x. (The QPSK lead-in and preamble never
+    // reach it, so they cannot pull it towards the wrong ring.)
+    var agcOn = rx.agc === 'auto' ? C.name === '16qam' : !!rx.agc, agcG = 1, AGC_MU = 0.005;
+    function agcUpdate(yr, yi) {
+      if (!agcOn) return;
+      var d = C.slice(yr, yi), p = yr * yr + yi * yi;
+      if (p > 1e-12) agcG *= 1 + AGC_MU * ((d.re - yr) * yr + (d.im - yi) * yi) / p;
+    }
 
     // Channel symbol-rate responses at the strobe (cs) and half a symbol earlier (cm), for timing phase δ (samples):
     // end-to-end RRC ⊗ multipath ⊗ RRC, sampled at the path-0 peak + δ + n·sps.
@@ -380,7 +453,35 @@
     var K = 0, scan = 0, start = -1, startC = null, rot = 0, bestM = -1, bestV = -1, bestC = null;
     var winE = 0;     // energy of the 64-symbol correlation window
     var nSlots = fr.slots, mask = fr.pilotMask, bitsRx = new Uint8Array(fr.bits.length), decided = 0, dataIdx = 0, errors = 0, errPos = [];
-    var payR = new Grow(), payI = new Grow(), prevQ = 0, pend = [], lastPilot = null;
+    var payR = new Grow(), payI = new Grow(), prevQ = 0, pend = [], lastPilot = null, symBits = new Uint8Array(8), symLlr = new Float64Array(8);
+    // Channel decoding: LLRs (CSI-weighted when the receiver knows |h|²) → deinterleaver → Viterbi → info bits.
+    var cod = codingOf(cfg), vit = null, deint = null, pairBuf = [], chPos = 0, rawErrors = 0, rawPos = [];
+    if (cod) {
+      vit = SDR.code.createViterbi({ soft: cod.mode === 'soft' });
+      if (cod.interleave) deint = SDR.code.createDeinterleaver(cod.interleave.rows, cod.interleave.cols, fr.nCoded);
+    }
+    function infoBits(a) {
+      for (var j = 0; j < a.length && decided < bitsRx.length; j++) {
+        var bi = decided++; bitsRx[bi] = a[j];
+        if (a[j] !== fr.bits[bi]) { errors++; if (errPos.length < 20000) errPos.push(bi); }
+      }
+    }
+    function toDecoder(l) {   // one coded-bit LLR in deinterleaved order
+      pairBuf.push(l);
+      if (pairBuf.length < 2) return;
+      if (vit.push(pairBuf[0], pairBuf[1])) infoBits(vit.take());
+      pairBuf.length = 0;
+    }
+    function codedLlr(l) {    // one coded-bit LLR in transmitted order (padding past nCoded is dropped)
+      if (chPos++ >= fr.nCoded) return;
+      if (deint) { var o = deint.push(l); for (var j = 0; j < o.length; j++) toDecoder(o[j]); } else toDecoder(l);
+    }
+    function finishDecoder() {
+      if (!vit || vit.finished) return;
+      while (chPos < fr.nCoded) codedLlr(0);   // symbols never received: erasures
+      infoBits(vit.finish(fr.bits.length));
+      vit.finished = true;
+    }
     var trained = false;
 
     // Correlation metric at window start m over a symbol stream (re/im arrays), normalized to [0, 1].
@@ -390,7 +491,7 @@
         var zr = sr[m + j], zi = si[m + j], pr = pre.re[j], pi = pre.im[j];
         ar += zr * pr + zi * pi; ai += zi * pr - zr * pi; e += zr * zr + zi * zi;
       }
-      return { re: ar, im: ai, v: Math.sqrt(ar * ar + ai * ai) / Math.sqrt(PRE_LEN * Math.max(e, 1e-30)) };
+      return { re: ar, im: ai, v: Math.sqrt(ar * ar + ai * ai) / Math.sqrt(PE * Math.max(e, 1e-30)) };
     }
     // Frame-start detection on a stream: real = best normalized correlation, confirmed once 64 later
     // windows have not beaten it (≥ 0.5); ideal = the strobe closest to the preamble's true time.
@@ -417,34 +518,46 @@
       if (final && bestM >= 0) { start = bestM; startC = bestC; }
     }
 
-    function decide(r, i) { return { re: r >= 0 ? Math.SQRT1_2 : -Math.SQRT1_2, im: i >= 0 ? Math.SQRT1_2 : -Math.SQRT1_2 }; }
+    function decide(r, i) { return C.slice(r, i); }
 
     // Payload slot q (0…) has carrier-corrected symbol (wr, wi): pilots skipped, data decided.
-    function takeData(wr, wi) {
+    // csi: |h|² of the channel estimate this symbol was divided by (LLR weight; 1 when unknown).
+    function takeData(wr, wi, csi) {
       var i = dataIdx++;
       payR.push(wr); payI.push(wi);
-      var b0, b1;
       if (cfg.diff) {
         var q = SDR.mapping.quadrant(wr, wi), d = [[0, 0], [0, 1], [1, 1], [1, 0]][(q - prevQ) & 3];
-        b0 = d[0]; b1 = d[1]; prevQ = q;
-      } else { b0 = wr < 0 ? 1 : 0; b1 = wi < 0 ? 1 : 0; }
-      if (2 * i + 1 < bitsRx.length) {
-        bitsRx[2 * i] = b0; bitsRx[2 * i + 1] = b1; decided = 2 * i + 2;
-        if (b0 !== fr.bits[2 * i]) { errors++; if (errPos.length < 20000) errPos.push(2 * i); }
-        if (b1 !== fr.bits[2 * i + 1]) { errors++; if (errPos.length < 20000) errPos.push(2 * i + 1); }
+        symBits[0] = d[0]; symBits[1] = d[1]; prevQ = q;
+      } else C.bitsOf(wr, wi, symBits, 0);
+      if (cod) {
+        if (cfg.diff) for (var jd = 0; jd < kb; jd++) symLlr[jd] = symBits[jd] ? -1 : 1;
+        else C.llrOf(wr, wi, 1 / (csi > 0 && isFinite(csi) ? csi : 1), symLlr, 0);
+        for (var jc = 0; jc < kb; jc++) {
+          var pc = kb * i + jc;
+          if (pc < fr.nCoded && symBits[jc] !== fr.chBits[pc]) { rawErrors++; if (rawPos.length < 20000) rawPos.push(pc); }
+          codedLlr(symLlr[jc]);
+        }
+        return;
+      }
+      if (kb * i + kb - 1 < bitsRx.length) {
+        for (var j = 0; j < kb; j++) {
+          var bi = kb * i + j; bitsRx[bi] = symBits[j];
+          if (symBits[j] !== fr.bits[bi]) { errors++; if (errPos.length < 20000) errPos.push(bi); }
+        }
+        decided = kb * i + kb;
       }
     }
     // Pilot-aided: hold data until the next pilot, then divide by the linearly interpolated estimate.
     function payloadSlot(q, wr, wi) {
       if (q >= nSlots) return;
-      if (rx.carrier !== 'pilot') { if (!mask[q]) takeData(wr, wi); return; }
+      if (rx.carrier !== 'pilot') { if (!mask[q]) takeData(wr, wi, csiAt); return; }
       if (!mask[q]) { pend.push([q, wr, wi]); return; }
       var hp = { re: (wr * PILOT.re + wi * PILOT.im), im: (wi * PILOT.re - wr * PILOT.im) }; // y·conj(p)/|p|²
       var a = lastPilot || { q: q, h: hp };
       pend.forEach(function (p) {
         var f = (p[0] - a.q) / Math.max(1, q - a.q), hr = a.h.re + (hp.re - a.h.re) * f, hi = a.h.im + (hp.im - a.h.im) * f, d = hr * hr + hi * hi || 1e-30;
         tr.hE.re.a[p[3]] = hr; tr.hE.im.a[p[3]] = hi;
-        takeData((p[1] * hr + p[2] * hi) / d, (p[2] * hr - p[1] * hi) / d);
+        takeData((p[1] * hr + p[2] * hi) / d, (p[2] * hr - p[1] * hi) / d, d);
       });
       pend = []; lastPilot = { q: q, h: hp };
     }
@@ -463,6 +576,7 @@
       var t = tr.T.a[j], wr = xr, wi = xi, th = 0, thT = thetaTrue(t);
       if (pll) {
         var r = pll.step(xr, xi); wr = r.zr; wi = r.zi; th = r.theta;
+        if (fx) { var qr = qd(wr), qi = qd(wi); fxNoise.pllOut.add(wr, qr); fxNoise.pllOut.add(wi, qi); wr = qr; wi = qi; }
         tr.fq.push(r.v); tr.ce.push(r.e);
       } else if (rx.carrier === 'ideal') {
         var h = hTrue(t);
@@ -488,19 +602,25 @@
       if (start < 0) return;
       if (!trained) {   // rotation from the correlation phase (or the genie)
         trained = true;
-        if (rx.frame === 'ideal') rot = cfg.diff ? 0 : Math.round(wrap(tr.thT.a[start] - tr.th.a[start]) / HALF_PI) * HALF_PI;
-        else rot = cfg.diff ? 0 : Math.round(Math.atan2(startC.im, startC.re) / HALF_PI) * HALF_PI;
+        if (rx.frame === 'ideal') rot = cfg.diff ? 0 : Math.round(wrap(tr.thT.a[start] - tr.th.a[start]) / AMB) * AMB;
+        else rot = cfg.diff ? 0 : Math.round(Math.atan2(startC.im, startC.re) / AMB) * AMB;
         var zr = tr.Z.re.a[start + PRE_LEN - 1] || 1, zi = tr.Z.im.a[start + PRE_LEN - 1] || 0;
         prevQ = SDR.mapping.quadrant(zr, zi);
+        var amp = startC ? Math.hypot(startC.re, startC.im) / PE : 0;
+        if (agcOn && amp > 0.05) agcG = 1 / amp;
       }
       var cr = Math.cos(rot), sr = Math.sin(rot), n = tr.Z.re.n;
       while (start + PRE_LEN + kSlot < n && kSlot < nSlots) {
-        var a = tr.Z.re.a[start + PRE_LEN + kSlot], b = tr.Z.im.a[start + PRE_LEN + kSlot];
-        payloadSlot(kSlot, a * cr + b * sr, b * cr - a * sr);
+        var a = tr.Z.re.a[start + PRE_LEN + kSlot], b = tr.Z.im.a[start + PRE_LEN + kSlot], yr = a * cr + b * sr, yi = b * cr - a * sr;
+        if (agcOn) { yr *= agcG; yi *= agcG; }
+        var zi0 = start + PRE_LEN + kSlot, her = tr.hE.re.a[zi0], hei = tr.hE.im.a[zi0];
+        csiAt = isFinite(her) ? her * her + hei * hei : 1;
+        payloadSlot(kSlot, yr, yi);
+        if (!mask[kSlot]) agcUpdate(yr, yi);
         kSlot++;
       }
     }
-    var kSlot = 0;
+    var kSlot = 0, csiAt = 1;
 
     // Early pipeline: frame sync on the timing output first; then (from the preamble on)
     // EQ (LMS trains on the preamble) → carrier / channel estimate → payload.
@@ -515,7 +635,7 @@
       if (!trained) {
         trained = true;
         for (; jE < start; jE++) { tr.Z.push(tr.S.re.a[jE], tr.S.im.a[jE]); pushPad(); }
-        hLs = { re: startC.re / PRE_LEN, im: startC.im / PRE_LEN };   // LS: Σ y·conj(P)/Σ|P|²
+        hLs = { re: startC.re / PE, im: startC.im / PE };   // LS: Σ y·conj(P)/Σ|P|²
         if (pll && !eq) pll.state.theta = Math.atan2(startC.im, startC.re);
         if (eq && eqMode === 'lms') {   // extra passes over the stored preamble (training only)
           for (var p = 0; p < rx.eqTrainPasses - 1 && start + PRE_LEN + lat <= n; p++) {
@@ -578,7 +698,8 @@
         payloadSlot(q, wr, wi);
         return;
       }
-      if (!mask[q]) takeData(wr, wi);
+      var her = tr.hE.re.a[zIdx], hei = tr.hE.im.a[zIdx];
+      if (!mask[q]) takeData(wr, wi, isFinite(her) ? her * her + hei * hei : 1);
     }
 
     function backend(y) {
@@ -626,7 +747,7 @@
         qLen -= b.re.length; budget -= b.re.length;
         backend(b);
       }
-      if (flushed && !qLen && !done) { backend(null); done = true; }
+      if (flushed && !qLen && !done) { backend(null); finishDecoder(); done = true; }
       return { done: done, progress: done ? 1 : 0.95 * symPtr / nSym + (flushed ? 0.05 : 0), errors: errors, bits: decided };
     }
 
@@ -640,12 +761,13 @@
       // EVM (data-aided, best 90° rotation so differential mode is measured fairly)
       var pr = payR.view(), pi = payI.view(), avail = pr.length, cxr = 0, cxi = 0;
       for (i = 0; i < avail; i++) { cxr += pr[i] * fr.pay.re[i] + pi[i] * fr.pay.im[i]; cxi += pi[i] * fr.pay.re[i] - pr[i] * fr.pay.im[i]; }
-      var q = Math.round(Math.atan2(cxi, cxr) / HALF_PI) * HALF_PI, cq = Math.cos(q), sq = Math.sin(q), ev = 0;
+      var q = Math.round(Math.atan2(cxi, cxr) / AMB) * AMB, cq = Math.cos(q), sq = Math.sin(q), ev = 0;
       for (i = 0; i < avail; i++) {
         var er = pr[i] * cq + pi[i] * sq - fr.pay.re[i], ei = pi[i] * cq - pr[i] * sq - fr.pay.im[i];
         ev += er * er + ei * ei;
       }
       var evm = avail ? Math.sqrt(ev / avail) : NaN;
+      finishDecoder();
       for (i = decided; i < fr.bits.length; i++) { errors++; if (errPos.length < 20000) errPos.push(i); }   // missing = errors
 
       var T = tr.T.view(), TE = tr.TE.view();
@@ -696,9 +818,15 @@
           tx: tr.tx.view(), rx: tr.rx.view(), mf: tr.mf.view(), cfoCorrected: tr.cc.view(), strobes: tr.S.view(), mids: tr.Mid.view(), strobeTimes: T,
           eqOut: tr.eqOut.view(), eqMse: mse, carrier: tr.Z.view(), payload: { re: pr, im: pi }, txPay: fr.pay,
           timingErr: TE, muEst: muEst, muTrue: muTrue, phaseEst: thEst, phaseTrue: thT, freqEst: fq, freqTrueRs: (fTrue - fHat) * sps,
-          carrierErr: CE, corr: tr.corr.view(), errorPositions: errPos, kp: kp, hTrue: tr.hT.view(), hEst: tr.hE.view(),
+          carrierErr: CE, corr: tr.corr.view(), errorPositions: errPos, channelErrorPositions: cod ? rawPos : errPos, kp: kp, hTrue: tr.hT.view(), hEst: tr.hE.view(),
           phaseNoise: pnSt ? pnSt.trace : null
         },
+        agcGain: agcOn ? agcG : null,
+        fixed: fx ? { formats: fx, mfSqnrDb: mf.stats().sqnrDb, interpSqnrDb: fxNoise.interp.n ? fxNoise.interp.sqnrDb() : NaN,
+          ncoPhaseRmsDeg: pll && pll.state.qN ? Math.sqrt(pll.state.qErr / pll.state.qN) * 180 / Math.PI : NaN,
+          pllOutSqnrDb: fxNoise.pllOut.n ? fxNoise.pllOut.sqnrDb() : NaN } : null,
+        coding: cod ? { mode: cod.mode, interleave: cod.interleave || null, rawErrors: rawErrors, codedBits: fr.nCoded,
+          rawBer: fr.nCoded ? rawErrors / fr.nCoded : 0 } : null,
         cfg: cfg
       };
       return out;
@@ -730,6 +858,6 @@
   }
 
   SDR.qpsk = { DEFAULTS: DEFAULTS, runLink: runLink, createLink: createLink, runLinkBatch: runLinkBatch, transmit: transmit, buildFrame: buildFrame,
-    receive: receive, channelList: channelList, withDefaults: withDefaults,
+    receive: receive, channelList: channelList, withDefaults: withDefaults, bitsPerSymbol: bitsPerSymbol, fixedOf: fixedOf, constellationOf: constellationOf,
     textToBits: textToBits, bitsToText: bitsToText, bitsToBytes: bitsToBytes, PRE_LEN: PRE_LEN, PILOT: PILOT };
 })();

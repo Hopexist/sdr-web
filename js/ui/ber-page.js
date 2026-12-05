@@ -9,6 +9,7 @@
   var status = page.status, panel = document.getElementById('controls');
   function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
   function fmtS(s) { if (!isFinite(s)) return '–'; s = Math.round(s); return s < 60 ? s + ' s' : Math.floor(s / 60) + ' min ' + (s % 60) + ' s'; }
+  function fmtBits(n) { return !isFinite(n) ? '–' : n >= 1e9 ? '> 1e9' : n >= 1e6 ? (n / 1e6).toPrecision(2) + 'M' : n >= 1e3 ? Math.round(n / 1e3) + 'k' : String(n); }
   function fmtE(v, d) { return isFinite(v) ? (v === 0 ? '0' : v.toExponential(d === undefined ? 2 : d)) : '–'; }
 
   // ---------- curves ----------
@@ -53,6 +54,32 @@
     { name: 'Pilot spacing vs Doppler', note: 'Pilot-aided tracking holds until the spacing approaches the coherence time (≈ 0.4/fd·Ts symbols); faster fading lifts the curve sooner.',
       curves: function () { return [1e-3, 3e-3, 1e-2].map(function (fd) { return curve({ name: 'fd·Ts = ' + fd, state: st({ ebn0: 20, fadeOn: true, fadeModel: 'rayleigh', fadeMode: 'jakes', fdTs: fd, carrierMode: 'pilot', pilotEvery: 8 }),
         param: 'pilotEvery', values: '4, 6, 8, 12, 16, 24, 32, 48, 64', stop: { minErrors: 100, maxBits: 1e6, maxSecondsPerPoint: 20 } }); }); } },
+    { name: 'Modulation comparison', note: 'Same Eb/N0 axis: BPSK and QPSK overlap (same BER per bit, QPSK twice the bits); 8-PSK sits ≈ 3.3 dB and 16-QAM ≈ 3.8 dB to the right at 1e-4.',
+      curves: function () { return [['bpsk', 'BPSK', '0:1:10'], ['qpsk', 'QPSK', '0:1:10'], ['8psk', '8-PSK', '2:1:14'], ['16qam', '16-QAM', '2:1:14']].map(function (m) {
+        return curve({ name: m[1], state: st({ mod: m[0] }), values: m[2], stop: { minErrors: 100, maxBits: 2e6, maxSecondsPerPoint: 20 } }); }); } },
+    { name: 'Clipping: QPSK vs 16-QAM', note: 'An 8-bit ADC swept from 4 dB above to 8 dB below a full-scale sine: QPSK (8 dB) only needs signs and stays flat; 16-QAM (12 dB) loses its outer points to clipping: its BER rises 8× at −2 dB and 55× at −4 dB.',
+      curves: function () { return [['qpsk', 'QPSK at 8 dB', 8], ['16qam', '16-QAM at 12 dB', 12]].map(function (m) {
+        return curve({ name: m[1], state: st({ mod: m[0], ebn0: m[2], adcOn: true, adcBits: 8, adcBackoff: 6 }), param: 'channel.adc.backoffDb', values: '-4:1:8',
+          stop: { minErrors: 100, maxBits: 1e6, maxSecondsPerPoint: 20 } }); }); } },
+    { name: 'Coding gain on AWGN', note: 'Rate-½ K = 7 code on QPSK, Eb/N0 per information bit. At 1e-4 hard Viterbi gains ≈ 2.7 dB over uncoded and soft Viterbi ≈ 2 dB more.',
+      curves: function () { return [
+        curve({ name: 'Uncoded QPSK', values: '0:1:10', stop: { minErrors: 100, maxBits: 2e6, maxSecondsPerPoint: 20 } }),
+        curve({ name: 'Hard Viterbi', state: st({ code: 'hard' }), values: '2:0.5:7', stop: { minErrors: 100, maxBits: 2e6, maxSecondsPerPoint: 20 } }),
+        curve({ name: 'Soft Viterbi', state: st({ code: 'soft' }), values: '1:0.5:5', stop: { minErrors: 100, maxBits: 2e6, maxSecondsPerPoint: 20 } })]; } },
+    { name: 'Coding + interleaving on Rayleigh', note: 'Block Rayleigh fading (32 symbols per fade, ideal CSI). A fade wipes out ~64 consecutive coded bits, more than the code can fix; a 64 × 32 interleaver spreads them out and the code turns fading into diversity.',
+      curves: function () { var f = { fadeOn: true, fadeModel: 'rayleigh', fadeMode: 'block', fadeBlock: 32 }; return [
+        curve({ name: 'Uncoded', state: st(f), values: '0:3:30', stop: { minErrors: 100, maxBits: 1e6, maxSecondsPerPoint: 20 } }),
+        curve({ name: 'Soft, no interleaver', state: st(Object.assign({ code: 'soft' }, f)), values: '0:2:20', stop: { minErrors: 100, maxBits: 1e6, maxSecondsPerPoint: 20 } }),
+        curve({ name: 'Hard + interleaver', state: st(Object.assign({ code: 'hard', ilOn: true, ilRows: 64, ilCols: 32 }, f)), values: '0:2:20', stop: { minErrors: 100, maxBits: 1e6, maxSecondsPerPoint: 20 } }),
+        curve({ name: 'Soft + interleaver', state: st(Object.assign({ code: 'soft', ilOn: true, ilRows: 64, ilCols: 32 }, f)), values: '0:1:14', stop: { minErrors: 100, maxBits: 1e6, maxSecondsPerPoint: 20 } })]; } },
+    { name: 'BER vs word length', note: 'Real sync, 7 dB, every word length set at once (data, taps, NCO). The summary reports the shortest word within 0.1 dB of the 24-bit (floating-point) point, decided from 95 % intervals (≥ 100 errors per point, else "need more errors"); below it the SQNR and the NCO dead zone take over.',
+      curves: function () { return [curve({ name: 'Fixed point, real sync', state: st({ ebn0: 7, phase: 30, cfo: 0.01, timing: 0.3, cfoMode: 'real', timingMode: 'real', carrierMode: 'real', frameMode: 'real', fxOn: true }),
+        param: 'rx.fixed.word', values: '4, 5, 6, 7, 8, 9, 10, 12, 16, 24', stop: { minErrors: 2500, maxBits: 6e6, maxSecondsPerPoint: 180 } })]; } },
+    { name: 'OFDM vs single carrier + LMS (3-tap severe)', note: 'Uncoded, QPSK, delays of 0/1/2 samples or symbols with a −21 dB null. OFDM never fails to train but loses its null subcarriers, so its BER falls slowly, like fading; LMS spreads the null over every symbol and wins at high SNR, but below ≈ 12 dB its training breaks down.',
+      curves: function () { var mp = { mpOn: true, mpPreset: 'severe', mpSpacing: '1' }; return [
+        curve({ name: 'OFDM, CP 16, real timing', state: st(Object.assign({ wave: 'ofdm', ofdmCp: 16, timingMode: 'real' }, mp)), values: '4:2:24', stop: { minErrors: 100, maxBits: 1e6, maxSecondsPerPoint: 20 } }),
+        curve({ name: 'Single carrier + LMS (15 taps)', state: st(Object.assign({ eq: 'lms', eqTaps: 15, eqMain: 6, eqMu: 0.05, carrierMode: 'real', frameMode: 'real' }, mp)), values: '4:2:24', stop: { minErrors: 100, maxBits: 1e6, maxSecondsPerPoint: 20 } }),
+        curve({ name: 'AWGN reference (single carrier)', values: '0:1:10', stop: { minErrors: 100, maxBits: 1e6, maxSecondsPerPoint: 20 } })]; } },
     { name: 'Coherent vs differential', note: 'Differential encoding doubles the BER (each symbol error hits two decisions): a small horizontal shift, ≈ 0.3–0.5 dB.',
       curves: function () { return [curve({ name: 'Coherent', values: '0:1:9' }), curve({ name: 'Differential', state: st({ diff: true }), values: '0:1:9' })]; } }
   ];
@@ -193,7 +220,7 @@
     all.forEach(function (x) { if (x.key && x.key in c.state) x.set(c.state[x.key], true); });
     var box = el('div', 'link-setup');
     box.appendChild(el('h3', 'grid-title', 'Link setup (same controls as the QPSK page)'));
-    box.appendChild(ui.group('Signal', Q.groups.signal));
+    box.appendChild(ui.group('Signal', [Q.c.wave, Q.c.ofdmCp, Q.c.ofdmChargeCp].concat(Q.groups.signal)));
     box.appendChild(ui.group('Channel', Q.groups.channel));
     Q.sections.forEach(function (sx) { box.appendChild(ui.section(sx[0], sx[1], sx[2]).el); });
     box.appendChild(ui.group('Receiver', Q.groups.receiver));
@@ -302,14 +329,14 @@
   function renderTables() {
     // Summary
     sumTable.textContent = '';
-    var h = el('tr'); ['Curve', 'Theory', 'Loss @1e-3', 'Loss @1e-4', 'Diversity slope', 'Total bits', 'Total time'].forEach(function (t) { h.appendChild(el('th', '', t)); });
+    var h = el('tr'); ['Curve', 'Theory', 'Loss @1e-3', 'Loss @1e-4', 'Diversity slope', 'Word ≤ 0.1 dB', 'Total bits', 'Total time'].forEach(function (t) { h.appendChild(el('th', '', t)); });
     sumTable.appendChild(h);
     curves.forEach(function (c) {
       var th = theoryOf(c), eb = B.resolveParam(c.param) === 'ebn0Db', tr = el('tr');
       var tb = 0, ts = 0; c.results.forEach(function (r) { tb += r.bits; ts += r.seconds; });
       var loss = function (t) { var v = eb && th ? B.implementationLoss(c.results, th.pts, t) : NaN; return isFinite(v) ? v.toFixed(2) + ' dB' : '–'; };
-      var slope = eb ? B.diversitySlope(c.results) : NaN;
-      [c.name, th ? th.kind : '–', loss(1e-3), loss(1e-4), isFinite(slope) ? slope.toFixed(2) : '–', tb.toLocaleString(), fmtS(ts)].forEach(function (v, i) {
+      var slope = eb ? B.diversitySlope(c.results) : NaN, word = B.resolveParam(c.param) === 'rx.fixed.word' ? B.smallestWordWithin(c.results, 0.1) : null;
+      [c.name, th ? th.kind : '–', loss(1e-3), loss(1e-4), isFinite(slope) ? slope.toFixed(2) : '–', !word ? '–' : word.status === 'ok' ? word.word + ' bits' : 'need more errors: ≈ ' + fmtBits(word.bitsPerPoint) + ' bits/point (at ' + word.at + ' bits)', tb.toLocaleString(), fmtS(ts)].forEach(function (v, i) {
         var td = el('td', i ? 'num' : '', v); if (!i) td.style.borderLeft = '4px solid ' + c.color; tr.appendChild(td);
       });
       sumTable.appendChild(tr);
