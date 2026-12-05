@@ -60,6 +60,17 @@
       curves: function () { return [['qpsk', 'QPSK at 8 dB', 8], ['16qam', '16-QAM at 12 dB', 12]].map(function (m) {
         return curve({ name: m[1], state: st({ mod: m[0], ebn0: m[2], adcOn: true, adcBits: 8, adcBackoff: 6 }), param: 'channel.adc.backoffDb', values: '-4:1:8',
           stop: { minErrors: 100, maxBits: 1e6, maxSecondsPerPoint: 20 } }); }); } },
+    { name: 'Coding gain on AWGN', note: 'Rate-½ K = 7 code on QPSK, Eb/N0 per information bit. At 1e-4 hard Viterbi gains ≈ 2.7 dB over uncoded and soft Viterbi ≈ 2 dB more.',
+      curves: function () { return [
+        curve({ name: 'Uncoded QPSK', values: '0:1:10', stop: { minErrors: 100, maxBits: 2e6, maxSecondsPerPoint: 20 } }),
+        curve({ name: 'Hard Viterbi', state: st({ code: 'hard' }), values: '2:0.5:7', stop: { minErrors: 100, maxBits: 2e6, maxSecondsPerPoint: 20 } }),
+        curve({ name: 'Soft Viterbi', state: st({ code: 'soft' }), values: '1:0.5:5', stop: { minErrors: 100, maxBits: 2e6, maxSecondsPerPoint: 20 } })]; } },
+    { name: 'Coding + interleaving on Rayleigh', note: 'Block Rayleigh fading (32 symbols per fade, ideal CSI). A fade wipes out ~64 consecutive coded bits, more than the code can fix; a 64 × 32 interleaver spreads them out and the code turns fading into diversity.',
+      curves: function () { var f = { fadeOn: true, fadeModel: 'rayleigh', fadeMode: 'block', fadeBlock: 32 }; return [
+        curve({ name: 'Uncoded', state: st(f), values: '0:3:30', stop: { minErrors: 100, maxBits: 1e6, maxSecondsPerPoint: 20 } }),
+        curve({ name: 'Soft, no interleaver', state: st(Object.assign({ code: 'soft' }, f)), values: '0:2:20', stop: { minErrors: 100, maxBits: 1e6, maxSecondsPerPoint: 20 } }),
+        curve({ name: 'Hard + interleaver', state: st(Object.assign({ code: 'hard', ilOn: true, ilRows: 64, ilCols: 32 }, f)), values: '0:2:20', stop: { minErrors: 100, maxBits: 1e6, maxSecondsPerPoint: 20 } }),
+        curve({ name: 'Soft + interleaver', state: st(Object.assign({ code: 'soft', ilOn: true, ilRows: 64, ilCols: 32 }, f)), values: '0:1:14', stop: { minErrors: 100, maxBits: 1e6, maxSecondsPerPoint: 20 } })]; } },
     { name: 'Coherent vs differential', note: 'Differential encoding doubles the BER (each symbol error hits two decisions): a small horizontal shift, ≈ 0.3–0.5 dB.',
       curves: function () { return [curve({ name: 'Coherent', values: '0:1:9' }), curve({ name: 'Differential', state: st({ diff: true }), values: '0:1:9' })]; } }
   ];

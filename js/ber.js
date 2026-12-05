@@ -183,6 +183,7 @@
   function theoryKind(cfg) {
     var ch = cfg.channel || {};
     if (cfg.noise === false) return 'none';
+    if (cfg.coding && cfg.coding.mode && cfg.coding.mode !== 'off') return 'none';   // no closed form drawn for coded links
     var mod = cfg.modulation || 'qpsk', perBitQpsk = mod === 'qpsk' || mod === 'bpsk';
     if (!perBitQpsk) return ch.fading || ch.multipath || (cfg.rx && cfg.rx.carrier === 'off' && ch.phaseDeg) ? 'none' : 'awgn';   // AWGN theory only
     if (ch.fading) return ch.fading.model === 'rician' ? 'rician' : 'rayleigh';

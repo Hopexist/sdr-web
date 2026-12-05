@@ -26,6 +26,7 @@ js/
     sequences.js SDR.seq      m-sequences, preamble
     sync.js      SDR.sync     PLL, DD detectors, loop gains, Gardner + Farrow timing loop, M-th-power CFO, lock detection
     equalizer.js SDR.eq       NLMS (T, T/2), CMA, zero-forcing
+    coding.js    SDR.code     K = 7 rate-½ convolutional code, streaming Viterbi (hard / soft), block interleaver
     qpsk.js      SDR.qpsk     frame builder, streaming link createLink → step / finish (any cfg.modulation)
   ber.js         SDR.ber      Monte Carlo sweep engine, stop rules, seeds, worker pool
   ber-worker.js               classic Web Worker running one sweep point (http(s) only)

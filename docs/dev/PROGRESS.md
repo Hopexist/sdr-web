@@ -56,3 +56,18 @@ Decisions:
 - Theory overlays for 8-PSK/16-QAM: AWGN only (no closed form drawn for fading/phase error).
 - Nav label "QPSK" → "Digital" on every page; h1 "Digital link: BPSK to 16-QAM"; file and URL unchanged.
 - Impeccable: static detector 0 findings on qpsk.html / ber.html; its URL mode cannot launch a browser here.
+
+### Feature B: convolutional code + Viterbi — done
+
+Decisions:
+- Code rate in Eb: R = ½ exactly (the 6-bit tail is ignored, as is usual); `bitsPerSymbol` returns k·R.
+- Soft metric: max-log LLRs from the demapper, weighted by |ĥ|² where the receiver has a channel estimate.
+- Interleaver: the frame's remainder is interleaved as a shorter rows × ⌊rem/rows⌋ block. First version left it
+  uninterleaved, which put an error floor (≈ 2e-4) under soft decoding on block Rayleigh; found from the sweep.
+- Coded links show no theory overlay (no closed form drawn); the uncoded curve in each preset is the reference.
+- Tests: the SDR.motion group now runs after the other async groups (its count-up checks failed whenever the machine
+  was loaded, because the main-thread sweep starved animation frames). Behaviour of the effects is unchanged.
+- Impeccable static detector: 0 findings on qpsk.html / ber.html.
+
+Measured (BER engine, ideal sync, QPSK, ≥ 150 errors per point): required Eb/N0 at 1e-4 uncoded 8.42 dB,
+hard 5.66 dB, soft 3.58 dB → coding gain 2.76 / 4.84 dB, soft − hard 2.08 dB.

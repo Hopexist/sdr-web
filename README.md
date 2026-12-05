@@ -16,7 +16,7 @@ Plain HTML, CSS and JavaScript, with no install and no libraries.
 |---|---|
 | **AM** | Tone, two-tone, chirp or your own audio file; DSB-LC / DSB-SC; envelope vs coherent detection; hear the result; output SNR vs CNR with theory. |
 | **FM** | Set Δf and W and watch Carson's band and the Bessel sidebands J_n(β)²; discriminator or PLL demodulator; 75 µs emphasis; push the CNR down and *hear* the threshold clicks. |
-| **Digital link** (`qpsk.html`) | BPSK, QPSK, 8-PSK or 16-QAM (Gray, Es = 1) through a complete digital receiver: RRC matched filter, 4th-power CFO estimate, Gardner timing with a Farrow interpolator, decision-directed PLL, equalizers (NLMS, CMA, zero-forcing), preamble/pilot channel estimates, frame sync. Every stage can be **Real** or **Ideal**, and you see the constellation after each one. |
+| **Digital link** (`qpsk.html`) | BPSK, QPSK, 8-PSK or 16-QAM (Gray, Es = 1) through a complete digital receiver: RRC matched filter, M-th-power CFO estimate, Gardner timing with a Farrow interpolator, decision-directed PLL, equalizers (NLMS, CMA, zero-forcing), preamble/pilot channel estimates, frame sync, and an optional K = 7 convolutional code with hard or soft Viterbi decoding and a block interleaver. Every stage can be **Real** or **Ideal**, and you see the constellation after each one. |
 | **BER** | Sweep any parameter (Eb/N0, ADC bits, loop bandwidth, Doppler…), watch points land on the theory curve with 95% confidence intervals, read off implementation loss, export CSV/JSON/PNG. Runs in a Web Worker pool when served over http. |
 | **Tests** | 281 checks run in your browser: DSP building blocks, noise scaling, noiseless loopbacks, sync loops locking, BER inside its confidence interval of theory. |
 
@@ -47,6 +47,9 @@ Numbers measured with the simulator itself (BER page presets and `tests.html`); 
 | BPSK / 8-PSK / 16-QAM in AWGN, ideal sync: loss at 1e-3 / 1e-4 | −0.05 / −0.07, 0.00 / 0.06, −0.03 / −0.02 dB | 0 dB (exact BPSK, nearest-neighbour 8-PSK, exact Gray 16-QAM) |
 | 8-PSK / 16-QAM with real sync (CFO, timing, phase) | 0.28 dB / 0.37 dB loss near 1e-3 | small, > 0 |
 | 8-bit ADC clipping at −4 dB backoff: BER growth | QPSK × 1.5, 16-QAM × 55 | QPSK needs signs only |
+| K = 7 rate-½ code on QPSK: coding gain at 1e-4 (hard / soft Viterbi) | 2.76 dB / 4.84 dB (soft − hard = 2.08 dB) | ≈ 2 dB soft over hard |
+| Block Rayleigh (32 symbols per fade), BER at 6 dB: uncoded / soft / soft + 64 × 32 interleaver | 5.0e-2 / 7.0e-2 / 1.5e-4 (0 errors in 4e5 bits at 8 dB) | interleaving turns fades into diversity |
+| Block Rayleigh (32 symbols per fade), 6 dB: uncoded / soft, no interleaver / soft + 64 × 32 interleaver | 5.0e-2 / 7.0e-2 / 1.5e-4 | interleaving turns fades into diversity |
 | QPSK, full real sync chain: loss at 1e-3 / 1e-4 | 0.10 dB / 0.14 dB | small, > 0 (loop jitter) |
 | Rayleigh fading: diversity slope | 0.98 decades/decade | 1 (0.999 over the same range) |
 | Rician K = 10 dB, BER at the test point | 6.98e-4 | 7.01e-4 |
@@ -132,7 +135,7 @@ History: [CHANGELOG.md](CHANGELOG.md).
 
 ## Limitations and future work
 
-- No channel coding: a rate-1/2 convolutional code with hard- and soft-decision Viterbi would show coding gain.
+- Coding is one convolutional code (no puncturing, no turbo/LDPC); soft decoding uses unquantized max-log LLRs.
 - No OFDM (cyclic prefix, per-subcarrier equalization).
 - Floating point only: a fixed-point receiver (quantized matched filter and PLL, BER vs word length) would bridge to
   FPGA/ASIC work.

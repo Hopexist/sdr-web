@@ -35,7 +35,9 @@
       eq: 'off', eqTaps: 11, eqMain: 5, eqMu: 0.05, eqFractional: false, eqTrainPasses: 4,   // eq: off | lms | cma | zf
       dcBlock: 0,        // DC-blocker pole (0 = off), e.g. 0.999
       iqCorrect: false,
-      agc: 'auto'        // symbol-rate decision-directed AGC before decisions: 'auto' (on for 16-QAM) | true | false
+      agc: 'auto',       // symbol-rate decision-directed AGC before decisions: 'auto' (on for 16-QAM) | true | false
+      fixed: null        // fixed-point datapath (SDR.fixed): { word } sets every word length at once, or explicit
+                         // { dataW, dataF, tapW, tapF, phaseW, muBits, rounding: 'round' | 'trunc', overflow: 'sat' | 'wrap' }
     }
   };
 
@@ -46,6 +48,16 @@
     if (c.span === 'auto' || !c.span) c.span = SDR.filters.rrcAutoSpan(c.rolloff);
     if (c.modulation !== 'qpsk') c.diff = false;   // differential encoding is QPSK-only
     return c;
+  }
+  // Resolve rx.fixed: `word` W gives data Q(W, W−3) (range ±4: noisy MF-output peaks; ±2 clipped them, capping the
+  // MF SQNR at 55 dB), taps Q(W, W−1) (RRC taps < 0.5),
+  // a W-bit NCO phase accumulator and W−2 bits of interpolator μ; explicit fields override.
+  function fixedOf(rx) {
+    var f = rx && rx.fixed;
+    if (!f) return null;
+    var w = f.word || 16, dW = f.dataW || w, tW = f.tapW || w;
+    return { data: { W: dW, F: f.dataF !== undefined ? f.dataF : dW - 3 }, taps: { W: tW, F: f.tapF !== undefined ? f.tapF : tW - 1 },
+      phaseW: f.phaseW || w, muBits: f.muBits || Math.max(2, dW - 2), o: { rounding: f.rounding || 'round', overflow: f.overflow || 'sat' } };
   }
   function constellationOf(cfg) { return SDR.mapping.constellation(cfg.modulation || 'qpsk'); }
   // Bits per channel symbol for the Eb/N0 → Es/N0 conversion (SDR.channel.esn0Db): k = log2(M).
@@ -324,6 +336,18 @@
     var mpSt = chain.stages.multipath, fadeSt = chain.stages.fading, pnSt = chain.stages.phasenoise, adcSt = chain.stages.adc, iqSt = chain.stages.iq;
     var M = mpSt ? mpSt.bulkDelay : 0;
     var txFir = SDR.filters.createUpFir(rrc.taps, sps), mf = SDR.filters.createFir(rrc.taps);
+    // Fixed-point datapath: matched filter (taps + data), CFO mixer output, Farrow interpolator, PLL phase accumulator
+    // and PLL output, each quantized to its Q-format; per-block quantization noise is measured against floating point.
+    var fx = fixedOf(rx), FX = SDR.fixed, fxNoise = fx ? { interp: new FX.Noise(), nco: new FX.Noise(), pllOut: new FX.Noise() } : null;
+    if (fx) mf = FX.createFir(rrc.taps, fx.taps, fx.data, fx.data, fx.o);
+    function qd(v) { return FX.toReal(FX.quantize(v, fx.data, fx.o), fx.data); }
+    var fxRef = { re: 0, im: 0 };
+    function fxInterp(view, t, out) {
+      FX.farrow(view, t, out, fx.data, fx.muBits, fx.o);
+      SDR.sync.farrow(view, t, fxRef);
+      fxNoise.interp.add(fxRef.re, out.re); fxNoise.interp.add(fxRef.im, out.im);
+      return out;
+    }
     var dcb = rx.dcBlock ? SDR.filters.createDcBlocker(rx.dcBlock) : null, iqc = rx.iqCorrect ? createIqCorrector() : null;
     var pre = preambleOf(C), PE = pre.energy;
 
@@ -356,6 +380,7 @@
       for (var i = 0; i < L; i++) {
         var c = Math.cos(w * (nMix + i)), s = Math.sin(w * (nMix + i));
         yr[i] = x.re[i] * c - x.im[i] * s; yi[i] = x.re[i] * s + x.im[i] * c;
+        if (fx) { yr[i] = qd(yr[i]); yi[i] = qd(yi[i]); }
       }
       nMix += L;
       return { re: yr, im: yi };
@@ -384,8 +409,8 @@
 
     // ---- 3. timing ----
     var kp = SDR.sync.gardnerKp(cfg.rolloff, sps, cfg.span);
-    var timing = SDR.sync.createTimingLoop(rx.timing === 'ideal' ? { sps: sps, ideal: tTrue } :
-      { sps: sps, t0: 2 * D + M, bnT: rx.timingBnT, zeta: rx.zeta, kp: kp });
+    var timing = SDR.sync.createTimingLoop(Object.assign(rx.timing === 'ideal' ? { sps: sps, ideal: tTrue } :
+      { sps: sps, t0: 2 * D + M, bnT: rx.timingBnT, zeta: rx.zeta, kp: kp }, fx ? { interp: fxInterp } : {}));
 
     // ---- 4. equalizer + carrier / channel estimate ----
     var eqMode = rx.eq, early = eqMode === 'lms' || rx.carrier === 'preamble' || rx.carrier === 'pilot';
@@ -395,7 +420,8 @@
       if (eqMode === 'zf') eo.taps = SDR.eq.zfTaps(chanSym(0).cs, chanSym(0).cm, eo);
       eq = SDR.eq.create(eo); lat = eo.mainTap;
     }
-    var pll = rx.carrier === 'real' ? SDR.sync.createPll({ gains: SDR.sync.loopGains(rx.carrierBnT, rx.zeta, 1), detector: dd }) : null;
+    var pll = rx.carrier === 'real' ? SDR.sync.createPll({ gains: SDR.sync.loopGains(rx.carrierBnT, rx.zeta, 1), detector: dd,
+      phaseBits: fx ? fx.phaseW : 0, rounding: fx ? fx.o.rounding : 'round' }) : null;
     // AGC on the payload, before decisions: multi-level constellations (16-QAM) need the right scale for their
     // inner/outer thresholds; PSK decisions do not, so 'auto' turns it on for 16-QAM only. The gain starts from the
     // preamble's amplitude (|Σ y·conj(P)|/64, |P| = 1, so it is data-aided) and then tracks decision-directed on
@@ -547,6 +573,7 @@
       var t = tr.T.a[j], wr = xr, wi = xi, th = 0, thT = thetaTrue(t);
       if (pll) {
         var r = pll.step(xr, xi); wr = r.zr; wi = r.zi; th = r.theta;
+        if (fx) { var qr = qd(wr), qi = qd(wi); fxNoise.pllOut.add(wr, qr); fxNoise.pllOut.add(wi, qi); wr = qr; wi = qi; }
         tr.fq.push(r.v); tr.ce.push(r.e);
       } else if (rx.carrier === 'ideal') {
         var h = hTrue(t);
@@ -792,6 +819,9 @@
           phaseNoise: pnSt ? pnSt.trace : null
         },
         agcGain: agcOn ? agcG : null,
+        fixed: fx ? { formats: fx, mfSqnrDb: mf.stats().sqnrDb, interpSqnrDb: fxNoise.interp.n ? fxNoise.interp.sqnrDb() : NaN,
+          ncoPhaseRmsDeg: pll && pll.state.qN ? Math.sqrt(pll.state.qErr / pll.state.qN) * 180 / Math.PI : NaN,
+          pllOutSqnrDb: fxNoise.pllOut.n ? fxNoise.pllOut.sqnrDb() : NaN } : null,
         coding: cod ? { mode: cod.mode, interleave: cod.interleave || null, rawErrors: rawErrors, codedBits: fr.nCoded,
           rawBer: fr.nCoded ? rawErrors / fr.nCoded : 0 } : null,
         cfg: cfg
@@ -825,6 +855,6 @@
   }
 
   SDR.qpsk = { DEFAULTS: DEFAULTS, runLink: runLink, createLink: createLink, runLinkBatch: runLinkBatch, transmit: transmit, buildFrame: buildFrame,
-    receive: receive, channelList: channelList, withDefaults: withDefaults, bitsPerSymbol: bitsPerSymbol, constellationOf: constellationOf,
+    receive: receive, channelList: channelList, withDefaults: withDefaults, bitsPerSymbol: bitsPerSymbol, fixedOf: fixedOf, constellationOf: constellationOf,
     textToBits: textToBits, bitsToText: bitsToText, bitsToBytes: bitsToBytes, PRE_LEN: PRE_LEN, PILOT: PILOT };
 })();

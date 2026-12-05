@@ -17,7 +17,7 @@
     readouts: [['ber', 'BER (errors / bits)'], ['theory', 'Theory BER'], ['evm', 'EVM'], ['esn0', 'Es/N0 from EVM / true'],
       ['cfo', 'CFO est / true (Rs)'], ['phase', 'Phase est / true'], ['timing', 'Timing est / true (sym)'], ['lock', 'Lock (timing, carrier)'],
       ['conv', 'Convergence (symbols)'], ['fade', 'Fading: min |h| / time < −10 dB'], ['eqr', 'Equalizer MSE / convergence'],
-      ['iqr', 'IRR before → after'], ['adcr', 'ADC SQNR / clip rate'], ['pil', 'Pilot overhead / frame efficiency']]
+      ['iqr', 'IRR before → after'], ['adcr', 'ADC SQNR / clip rate'], ['pil', 'Pilot overhead / frame efficiency'], ['codr', 'Coding: channel BER → decoded']]
   });
   var lv = page.live, commit = page.commit;
   var Q = SDR.qpskControls.create({ onInput: lv.input, onChange: commit }), c = Q.c, cfgFrom = SDR.qpskControls.cfgFrom;
@@ -161,7 +161,7 @@
     var raw = { re: Array.from(t.rx.re, function (v) { return v * rawScale; }), im: Array.from(t.rx.im, function (v) { return v * rawScale; }) };
 
     var errSym = new Set();
-    t.errorPositions.forEach(function (b) { errSym.add(Math.floor(b / Cm.k)); });
+    t.channelErrorPositions.forEach(function (b) { errSym.add(Math.floor(b / Cm.k)); });   // coded: the raw channel-bit errors
     var ok = { x: [], y: [] }, bad = { x: [], y: [] };
     spread(t.payload.re.length, 3000).forEach(function (k) { var o = errSym.has(k) ? bad : ok; o.x.push(t.payload.re[k]); o.y.push(t.payload.im[k]); });
     var series = [];
@@ -310,6 +310,7 @@
   function fmtPct(v) { return (100 * v).toFixed(v < 0.01 ? 2 : 1) + ' %'; }
   function theoryFor(s) {
     var m = s.mod || 'qpsk';
+    if (s.code && s.code !== 'off') return NaN;   // coded link: compare with the uncoded curve on the BER page
     if (m !== 'qpsk' && m !== 'bpsk') return s.fadeOn || s.mpOn ? NaN : SDR.theory.berAwgn(m, s.ebn0);   // AWGN theory only
     if (!s.fadeOn && m === 'bpsk') return SDR.theory.bpskAwgn(s.ebn0);
     if (s.fadeOn && s.fadeModel === 'rician') return SDR.theory.qpskRician(s.ebn0, s.kDb);
@@ -345,7 +346,8 @@
       eqr: r.eq ? r.eq.mseDb.toFixed(1) + ' dB / ' + r.eq.convergence + ' sym' : '–',
       iqr: ch.iq ? ch.iq.irrBeforeDb.toFixed(1) + ' → ' + ch.iq.irrAfterDb.toFixed(1) + ' dB' : '–',
       adcr: ch.adc ? ch.adc.sqnrDb.toFixed(1) + ' dB / ' + fmtPct(ch.adc.clipRate) : '–',
-      pil: r.pilots.count ? fmtPct(r.pilots.overhead) + ' / ' + fmtPct(r.pilots.efficiency) : 'no pilots / ' + fmtPct(r.pilots.efficiency)
+      pil: r.pilots.count ? fmtPct(r.pilots.overhead) + ' / ' + fmtPct(r.pilots.efficiency) : 'no pilots / ' + fmtPct(r.pilots.efficiency),
+      codr: r.coding ? r.coding.rawBer.toExponential(2) + ' → ' + (r.errors ? r.ber.toExponential(2) : '0') + (r.coding.interleave ? ' (interleaved)' : '') : '–'
     });
     page.setExplain(status(s, r, th, fs));
     // Losing lock (or falling past BER 1e-2) glitches the explanation line and shakes the status chip once.

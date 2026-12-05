@@ -33,9 +33,13 @@
 
   // Streaming PLL: { step(xr, xi) → { zr, zi, e, v, theta } (one sample), process(block), state }.
   // step() takes an optional error override (data-aided / joint use by the QPSK receiver).
+  // opts.phaseBits (fixed-point receiver): the phase accumulator θ and the frequency register (integrator) hold
+  // integer multiples of 2π/2^phaseBits (an NCO), wrapping like two's complement; quantization error power is kept.
   function createPll(opts) {
     var g = pllGains(opts), kp = g.kp, ki = g.ki, det = opts.detector;
-    var st = { theta: opts.theta0 || 0, integ: opts.fs ? (TWO_PI * (opts.f0 || 0)) / opts.fs : 0 };
+    var st = { theta: opts.theta0 || 0, integ: opts.fs ? (TWO_PI * (opts.f0 || 0)) / opts.fs : 0, qErr: 0, qN: 0 };
+    var PB = opts.phaseBits || 0, QS = PB ? TWO_PI / Math.pow(2, PB) : 0, trunc = opts.rounding === 'trunc';
+    function qz(v) { var k = v / QS; return (trunc ? Math.floor(k) : Math.floor(k + 0.5)) * QS; }
     var r = { zr: 0, zi: 0, e: 0, v: 0, theta: 0 };
     function rotate(xr, xi) {   // z = x·e^{−jθ} with the current θ (no update)
       var c = Math.cos(st.theta), s = Math.sin(st.theta);
@@ -44,9 +48,11 @@
     }
     function update(e) {
       st.integ += ki * e;
+      if (PB) st.integ = qz(st.integ);
       var v = st.integ + kp * e;
       r.e = e; r.v = v;
       st.theta += v;
+      if (PB) { var raw = st.theta; st.theta = qz(raw); st.qErr += (st.theta - raw) * (st.theta - raw); st.qN++; }
       if (st.theta > Math.PI) st.theta -= TWO_PI; else if (st.theta < -Math.PI) st.theta += TWO_PI;
       return r;
     }
@@ -101,9 +107,10 @@
     var br = new Float64Array(0), bi = new Float64Array(0), base = 0;
     var t = o.ideal ? o.ideal(0) : o.t0, k = 0, I = 0, pr = 0, pi = 0;
     var cur = { re: 0, im: 0 }, mid = { re: 0, im: 0 }, view = { re: null, im: null };
+    var interp = o.interp || farrow;   // o.interp: a replacement interpolator, e.g. the fixed-point Farrow
     function at(time, out) {   // farrow on the buffer (absolute time)
       view.re = br; view.im = bi;
-      return farrow(view, time - base, out);
+      return interp(view, time - base, out);
     }
     function run(final) {
       var yr = [], yi = [], mr = [], mi = [], tt = [], ee = [];

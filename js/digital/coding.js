@@ -7,8 +7,8 @@
  *   Inputs are LLRs, log P(c=0)/P(c=1) (positive → 0). soft: true uses them as is (max-log path metric
  *   Σ ±LLR); soft: false hard-limits them to ±1 first, which is exactly Hamming-distance decoding.
  * decode(llrs, nInfo, o) → info bits (batch wrapper over createViterbi).
- * Interleaver: block rows × cols, written row by row and read column by column, applied to every full block;
- * a partial last block is left in place. interleave(a, rows, cols) / deinterleave(a, rows, cols) (any array type),
+ * Interleaver: block rows × cols, written row by row and read column by column; the frame's remainder is one
+ * shorter rows × ⌊rem/rows⌋ block. interleave(a, rows, cols) / deinterleave(a, rows, cols) (any array type),
  * createDeinterleaver(rows, cols, total) streaming: push(value) → values released in order, flush().
  * Code rate R = 1/2 (the tail is ignored in Eb, as is usual): Es/N0 = Eb/N0 + 10·log10(k·R) (SDR.qpsk.bitsPerSymbol).
  */
@@ -96,29 +96,40 @@
     return Uint8Array.from(got.slice(0, nInfo));
   }
 
-  // Block interleaver: index map for one rows × cols block (write row-wise, read column-wise).
+  // Block interleaver: write row-wise, read column-wise. Full rows × cols blocks first; the remainder of the frame
+  // forms one shorter block of rows × ⌊rem/rows⌋ (so the frame's tail is interleaved too), and the last
+  // rem mod rows values stay in place.
+  function blocks(total, rows, cols) {
+    var list = [], B = rows * cols, p = 0;
+    for (; p + B <= total; p += B) list.push({ at: p, rows: rows, cols: cols });
+    var c2 = Math.floor((total - p) / rows);
+    if (c2 >= 2) list.push({ at: p, rows: rows, cols: c2 });
+    return list;
+  }
   function interleave(a, rows, cols) { return permute(a, rows, cols, false); }
   function deinterleave(a, rows, cols) { return permute(a, rows, cols, true); }
   function permute(a, rows, cols, inverse) {
-    var B = rows * cols, out = a.slice(), nb = Math.floor(a.length / B);
-    for (var b = 0; b < nb; b++) for (var rr = 0; rr < rows; rr++) for (var c = 0; c < cols; c++) {
-      var w = b * B + rr * cols + c, rd = b * B + c * rows + rr;   // element written at w is read out at position rd
-      if (inverse) out[w] = a[rd]; else out[rd] = a[w];
-    }
+    var out = a.slice();
+    blocks(a.length, rows, cols).forEach(function (b) {
+      for (var rr = 0; rr < b.rows; rr++) for (var c = 0; c < b.cols; c++) {
+        var w = b.at + rr * b.cols + c, rd = b.at + c * b.rows + rr;   // element written at w is read out at position rd
+        if (inverse) out[w] = a[rd]; else out[rd] = a[w];
+      }
+    });
     return out;
   }
   // Streaming deinterleaver for a frame of `total` values: buffers one block, releases it in original order.
   function createDeinterleaver(rows, cols, total) {
-    var B = rows * cols, nFull = Math.floor(total / B) * B, buf = new Float64Array(B), n = 0, seen = 0;
+    var list = blocks(total, rows, cols), bi = 0, buf = [], end = list.length ? list[list.length - 1].at + list[list.length - 1].rows * list[list.length - 1].cols : 0, seen = 0;
     return {
       push: function (v) {
-        seen++;
-        if (seen > nFull) return [v];                       // partial last block: not interleaved
-        buf[n++] = v;
-        if (n < B) return [];
-        n = 0;
-        var o = new Array(B);
-        for (var rr = 0; rr < rows; rr++) for (var c = 0; c < cols; c++) o[rr * cols + c] = buf[c * rows + rr];
+        if (seen++ >= end) return [v];                      // the last rem mod rows values: not interleaved
+        buf.push(v);
+        var b = list[bi];
+        if (buf.length < b.rows * b.cols) return [];
+        var o = new Array(buf.length);
+        for (var rr = 0; rr < b.rows; rr++) for (var c = 0; c < b.cols; c++) o[rr * b.cols + c] = buf[c * b.rows + rr];
+        buf = []; bi++;
         return o;
       }
     };

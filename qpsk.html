@@ -31,6 +31,15 @@
         the 45° or 90° ambiguity. 16-QAM also needs the right amplitude for its inner/outer thresholds, so a
         decision-directed AGC sets the scale first. Its outer points are also the first to be clipped by an ADC with
         too little backoff, which QPSK barely notices.</p>
+      <p><strong>Channel coding.</strong> The rate-½ convolutional code (constraint length 7, generators 133 and 171
+        octal) sends two coded bits per information bit, each a parity of the last seven inputs, so every bit is spread
+        over 14 transmitted bits. The Viterbi decoder finds the most likely input path through the code's 64-state
+        trellis. Hard decoding first decides every bit and counts mismatches; soft decoding keeps each bit's
+        log-likelihood ratio, so a barely-wrong bit costs little, and gains about 2 dB more. Eb/N0 counts information
+        bits, so the coded link spends half its energy per channel bit (Es/N0 = Eb/N0 + 10·log10(k·½)). The code fixes
+        scattered errors, not bursts: a deep fade wipes out dozens of consecutive bits. The block interleaver writes coded
+        bits into a grid row by row and sends them column by column, so a burst lands as isolated errors after
+        deinterleaving. With fading, the soft decoder also weights each bit by |h|²: bits from a fade count for less.</p>
       <p><strong>RRC and the matched filter.</strong> Symbols are shaped by a root-raised-cosine pulse, and the receiver filters
         with the same pulse. Together they make a raised cosine, which is zero at every other symbol instant (no
         inter-symbol interference), and the matched filter maximizes SNR at the sampling instant. The roll-off β trades

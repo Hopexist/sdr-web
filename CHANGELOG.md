@@ -14,6 +14,19 @@
 - The QPSK page is now "Digital link" (same file and URL) with a Modulation selector and decision regions that follow
   the constellation. BER presets: "Modulation comparison" and "Clipping: QPSK vs 16-QAM".
 
+### Convolutional code + Viterbi
+- `SDR.code` (js/digital/coding.js): the K = 7, rate-½ code (133, 171 octal) with a 6-bit tail; a streaming Viterbi
+  decoder (64 states, hard or soft max-log LLR metric, traceback 64 ≥ 5K, released in blocks); a block interleaver
+  (rows × cols, the frame's remainder interleaved as a shorter block) with a streaming deinterleaver.
+- The link takes `cfg.coding = { mode: 'hard' | 'soft', interleave: { rows, cols } }`. Eb counts information bits:
+  `bitsPerSymbol` returns k·R, which feeds the one Eb/N0 → Es/N0 conversion. Soft LLRs are weighted by |ĥ|² when the
+  receiver has a channel estimate (ideal CSI, pilots), so bits from a deep fade count for less.
+- Digital link page: "Channel coding" (off / hard / soft) and an interleaver with row and column sliders; a readout
+  of the channel BER before and after the decoder; decision errors in the constellation are the channel-bit errors.
+- BER presets "Coding gain on AWGN" and "Coding + interleaving on Rayleigh".
+- Tests: the frame-driven motion group now runs after every other async group (a main-thread sweep starved its
+  animation frames when the machine was busy).
+
 ## 1.1.0 — Design and motion
 
 - New "instrument panel" design: dark-first with a matching light theme, one accent (scope cyan) plus lock / warning /

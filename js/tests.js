@@ -29,6 +29,11 @@
     } catch (e) { fail(e); }
   }
 
+  // Frame-driven groups (animations) run after every other async group has settled: a long main-thread sweep
+  // starves requestAnimationFrame, so running them concurrently made their timing depend on machine load.
+  var late = [];
+  function lateGroup(name, fn) { late.push([name, fn]); }
+
   function meanVar(a) {
     var m = 0, i;
     for (i = 0; i < a.length; i++) m += a[i];
@@ -817,7 +822,7 @@
 
   // ---------------- render results ----------------
   // ---------------- motion system (js/ui/motion.js) ----------------
-  group('SDR.motion', function () {
+  lateGroup('SDR.motion', function () {
     var MO = SDR.motion, KEY = 'sdr-web.motion', prev = MO.get(), raw = null;
     try { raw = localStorage.getItem(KEY); } catch (e) { raw = null; }
     var frames = [{ opacity: 0, transform: 'translateY(8px)', filter: 'blur(2px)' }, { opacity: 1, transform: 'none', filter: 'none' }];
@@ -848,11 +853,11 @@
     p1.textContent = '12.3 dB'; MO.roll(p1, '35.9 dB');
     p2.textContent = '1.20e-5'; MO.roll(p2, '3.87e-6');
     MO.countUp(p3, 0.1, { decimals: 2 });
-    // Rolls are frame-driven: poll (up to 3 s) rather than sleep a fixed time, since the first frames can arrive late
+    // Rolls are frame-driven: poll (up to 10 s) rather than sleep a fixed time: frames arrive late when the worker-pool test loads every core
     // after the long synchronous test groups above.
     return new Promise(function (res) {
       var t0 = Date.now();
-      (function poll() { if ((p1.textContent === '35.9 dB' && p2.textContent === '3.87e-6' && p3.textContent === '0.10') || Date.now() - t0 > 3000) res(); else setTimeout(poll, 100); })();
+      (function poll() { if ((p1.textContent === '35.9 dB' && p2.textContent === '3.87e-6' && p3.textContent === '0.10') || Date.now() - t0 > 10000) res(); else setTimeout(poll, 100); })();
     }).then(function () {
       check('count-up: readout ends at the exact value (35.9 dB)', p1.textContent === '35.9 dB', p1.textContent);
       check('count-up: exponent readout ends exact (3.87e-6)', p2.textContent === '3.87e-6', p2.textContent);
@@ -863,7 +868,7 @@
     });
   });
 
-  Promise.all(pending).then(render);
+  Promise.all(pending).then(function () { late.forEach(function (g) { group(g[0], g[1]); }); return Promise.all(pending); }).then(render);
   function render() {
   var nPass = results.filter(function (r) { return r.pass; }).length;
   var summary = document.getElementById('summary');
