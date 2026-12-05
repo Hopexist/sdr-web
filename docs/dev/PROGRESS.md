@@ -104,3 +104,9 @@ Decisions:
 - Observation, not a regression: single carrier + LMS on 3-tap severe fails below ~12 dB (BER 0.87 at 10 dB, i.e.
   wrong training/ambiguity); identical results on the v1.1 code (e80da0b). Worth a look later.
 Tests 292 → 299 (Brave). Impeccable static: see final report.
+
+### Wrap-up (02:50 UTC)
+
+- All six new BER presets run in headless Brave with the worker pool, no page errors; memory 34 %.
+- Tests also pass from file:// in Brave (299/299). CI green on all four feature pushes.
+- docs/img/digital-16qam-dark.png added (Brave, 1280 px, checked by eye). Final report: docs/dev/REPORT.md.

@@ -37,6 +37,8 @@ device. See [PRIVACY.md](PRIVACY.md); "Clear saved data" in the footer wipes the
 | **BER** | **Landing page** |
 | ![BER page with a finished sweep](docs/img/ber-dark.jpg) | ![Landing page](docs/img/index-light.jpg) |
 
+![Digital link with 16-QAM: the constellation after every receiver stage, decision regions on the payload](docs/img/digital-16qam-dark.png)
+
 ## Verified against theory
 
 Numbers measured with the simulator itself (BER page presets and `tests.html`); every row is reproducible from its seed.
